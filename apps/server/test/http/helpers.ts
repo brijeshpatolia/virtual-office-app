@@ -10,6 +10,7 @@ import { createVerifyAccessToken, type VerifyAccessToken } from '../../src/auth/
 import { createServices, type Services } from '../../src/chat/services.ts'
 import { loadEnv, type Env } from '../../src/env.ts'
 import { createMailer } from '../../src/mail/mailer.ts'
+import type { MediaService } from '../../src/media/service.ts'
 import { configureApi, limitRequestBodies, listeningPort } from '../../src/server.ts'
 
 export const CLIENT_ORIGIN = 'http://localhost:8000'
@@ -35,8 +36,9 @@ export interface TestApi {
 }
 
 // The HTTP side of startServer (configureApi and the body limit) on a random port, with an
-// in-memory PGlite and the dev mailer writing to a temporary DATA_DIR. `vars` adds environment variables.
-export async function startTestApi(vars: Record<string, string> = {}): Promise<TestApi> {
+// in-memory PGlite and the dev mailer writing to a temporary DATA_DIR. `vars` adds environment variables;
+// options.media adds the LiveKit webhook route.
+export async function startTestApi(vars: Record<string, string> = {}, options: { media?: MediaService } = {}): Promise<TestApi> {
   const dataDir = await mkdtemp(join(tmpdir(), 'vo-http-'))
   const env = loadEnv({ ...vars, NODE_ENV: 'test', PORT: '0', DATA_DIR: dataDir })
   const database = await createDb(env)
@@ -47,7 +49,7 @@ export async function startTestApi(vars: Record<string, string> = {}): Promise<T
 
   const services = createServices(database.db)
   const app = express()
-  configureApi(app, { env, db: database.db, auth, mailer, getOfficeAccess, services })
+  configureApi(app, { env, db: database.db, auth, mailer, getOfficeAccess, services, media: options.media })
   const httpServer = createServer(app)
   limitRequestBodies(httpServer)
   await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve))

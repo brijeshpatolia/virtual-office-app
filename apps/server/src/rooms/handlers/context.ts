@@ -1,6 +1,7 @@
 import type { MessageContext } from '@colyseus/core'
 import type { ChosenStatus, ServerMessages } from '@vo/shared'
 import type { Services } from '../../chat/services.ts'
+import type { MediaService } from '../../media/service.ts'
 import type { OfficeClient, RoomAuth } from '../OfficeRoom.ts'
 import type { Player } from '../state.ts'
 
@@ -9,6 +10,8 @@ export interface HandlerContext {
   // undefined in room tests that do not need them; the handlers then reject chat, block and admin requests with
   // 'invalid' and drop waves (blocks cannot be checked). status:set still works, without saving the status text.
   readonly services: Services | undefined
+  // P3 media (LiveKit); undefined in room tests that do not need it: 'media:join' then answers 'unavailable'.
+  readonly media: MediaService | undefined
   // The joined user behind a client, with the current role; null when the client has no session.
   userOf(client: OfficeClient): RoomAuth | null
   // The player of a user in this room; client is null while the room waits for a dropped client to reconnect.

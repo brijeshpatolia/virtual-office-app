@@ -30,6 +30,9 @@ export interface PlayerState {
   readonly chosenStatus: ChosenStatus
   // Up to STATUS_TEXT_MAX_LENGTH characters; '' = none. From the user's prefs at join, then 'status:set'.
   readonly statusText: string
+  // The user's own microphone and camera state ('media:state'); both false until they join media.
+  readonly mic: boolean
+  readonly cam: boolean
 }
 
 export interface SeatState {

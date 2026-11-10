@@ -13,6 +13,9 @@ import { createServices } from './chat/services.ts'
 import type { Env } from './env.ts'
 import { registerRoutes, type RouteDeps } from './http/routes.ts'
 import { createMailer } from './mail/mailer.ts'
+import { createLiveKit } from './media/livekit.ts'
+import { createMediaService } from './media/service.ts'
+import { registerLiveKitWebhook } from './media/webhook.ts'
 import { createOfficeRoom, type OfficeRoomDeps } from './rooms/OfficeRoom.ts'
 import { createRoomStore } from './rooms/store.ts'
 
@@ -30,13 +33,14 @@ export async function startServer(env: Env): Promise<RunningServer> {
   const getOfficeAccess = createGetOfficeAccess(database.db)
   const verifyAccessToken = createVerifyAccessToken({ env, auth })
   const services = createServices(database.db)
+  const media = createMediaService({ livekit: createLiveKit(env.livekit), db: database.db })
 
   const httpServer = createServer()
   const realtime = createRealtimeServer({
     httpServer,
     clientOrigin: env.CLIENT_ORIGIN,
-    roomDeps: { officeMap, verifyAccessToken, getOfficeAccess, store: createRoomStore(database.db), services },
-    configureExpress: (app) => configureApi(app, { env, db: database.db, auth, mailer, getOfficeAccess, services }),
+    roomDeps: { officeMap, verifyAccessToken, getOfficeAccess, store: createRoomStore(database.db), services, media },
+    configureExpress: (app) => configureApi(app, { env, db: database.db, auth, mailer, getOfficeAccess, services, media }),
   })
   await realtime.listen(env.PORT)
   // Colyseus binds its request handler in listen(); no request has been read before this line.
@@ -45,16 +49,19 @@ export async function startServer(env: Env): Promise<RunningServer> {
     port: listeningPort(httpServer),
     async close() {
       await realtime.gracefullyShutdown(false)
+      await media.close()
       await database.close()
     },
   }
 }
 
-// Better Auth under /api/auth, then the other /api routes with JSON 404s and errors.
+// Better Auth under /api/auth, the LiveKit webhook, then the other /api routes with JSON 404s and errors.
 export function configureApi(app: Application, deps: RouteDeps): void {
   app.disable('x-powered-by')
-  // Better Auth reads the raw body, so it goes before express.json().
+  // Better Auth and the LiveKit webhook (its signature covers the raw bytes) read the raw body, so they go before
+  // express.json(). The webhook comes from LiveKit, not the browser: it is also before the /api Origin check.
   app.all(`${API.auth}/*splat`, toNodeHandler(deps.auth))
+  if (deps.media !== undefined) registerLiveKitWebhook(app, deps.media)
   app.use(express.json({ limit: '32kb' }))
   registerRoutes(app, deps)
   app.use('/api', (_req, res) => {

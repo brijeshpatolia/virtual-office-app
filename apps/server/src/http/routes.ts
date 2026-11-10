@@ -33,6 +33,7 @@ import { ACCESS_TOKEN_AUDIENCE } from '../auth/verifyAccessToken.ts'
 import type { Services } from '../chat/services.ts'
 import type { Env } from '../env.ts'
 import type { Mailer } from '../mail/mailer.ts'
+import type { MediaService } from '../media/service.ts'
 import { registerChatRoutes } from './chatRoutes.ts'
 
 export interface RouteDeps {
@@ -42,6 +43,8 @@ export interface RouteDeps {
   mailer: Mailer
   getOfficeAccess: GetOfficeAccess
   services: Services
+  // P3: the LiveKit webhook route (server.ts registers it before express.json()); absent in tests without media.
+  media?: MediaService
 }
 
 export const TEMPLATE_VERSION = 1

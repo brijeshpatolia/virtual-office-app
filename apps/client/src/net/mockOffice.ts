@@ -266,6 +266,8 @@ class MockOffice {
       status: 'available',
       chosenStatus: 'available',
       statusText: '',
+      mic: false,
+      cam: false,
     }
     this.players.set(sessionId, player)
     const tracker = new ZoneTracker(this.map, { dwellMs: 0 })

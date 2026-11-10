@@ -55,9 +55,11 @@ import {
 import type { GetOfficeAccess } from '../auth/membership.ts'
 import type { VerifyAccessToken } from '../auth/verifyAccessToken.ts'
 import type { Services } from '../chat/services.ts'
+import type { MediaService } from '../media/service.ts'
 import { adminHandlers } from './handlers/admin.ts'
 import { chatHandlers } from './handlers/chat.ts'
 import type { HandlerContext } from './handlers/context.ts'
+import { mediaHandlers } from './handlers/media.ts'
 import { presenceHandlers } from './handlers/presence.ts'
 import { OfficeState, Player, Seat } from './state.ts'
 import { DEFAULT_ROOM_SETTINGS, type OfficeRoomSettings, type RoomStore } from './store.ts'
@@ -71,6 +73,8 @@ export interface OfficeRoomDeps {
   store?: RoomStore
   // Chat, prefs and moderation (P2). Without them those requests are rejected with 'invalid' (handlers/context.ts).
   services?: Services
+  // LiveKit tokens, audiences and the backstop (P3). Without it 'media:join' is rejected with 'unavailable'.
+  media?: MediaService
   // Clock in ms; tests pass a fake one.
   now?: () => number
 }
@@ -219,7 +223,7 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
       this.onMessage(MSG.sit, (client, message, ctx) => this.#sit(client, message, ctx))
       this.onMessage(MSG.stand, (client, _message, ctx) => this.#stand(client, ctx))
       const context = this.#context
-      const handlers = { ...chatHandlers(context), ...presenceHandlers(context), ...adminHandlers(context) }
+      const handlers = { ...chatHandlers(context), ...presenceHandlers(context), ...adminHandlers(context), ...mediaHandlers(context) }
       for (const [type, handler] of Object.entries(handlers)) this.onMessage(type, handler)
       // A status text saved elsewhere (PUT /api/me/prefs, another office of the company) shows at once.
       this.#stopPrefsListener =
@@ -315,6 +319,7 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
     #handlerContext(): HandlerContext {
       return {
         services: deps.services,
+        media: deps.media,
         userOf: (client) => {
           const session = this.#sessions.get(client.sessionId)
           const auth = client.auth

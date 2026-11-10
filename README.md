@@ -226,6 +226,13 @@ In development every other variable is optional. In production (`NODE_ENV=produc
 | `EMAIL_FROM`                               | `Virtual Office <office@localhost>`                      | Required: a sender on a domain verified in Resend.                         |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Unset: no Google button                                  | Optional. Google sign-in is on only when both are set.                     |
 | `MAP_PATH`                                 | `../client/public/assets/map/map.json` (from `apps/server`) | The same file, unless you ship the map elsewhere.                       |
+| `LIVEKIT_URL`                              | `ws://localhost:7880` (a local LiveKit server in dev mode) | Required: the `wss://` URL of LiveKit Cloud or your LiveKit server. Browsers connect to it. |
+| `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`    | `devkey`, `secret` (the key pair of LiveKit's `--dev` mode) | Required: the API key pair; the secret has at least 32 characters.      |
+| `LIVEKIT_WEBHOOK_KEY`, `LIVEKIT_WEBHOOK_SECRET` | The API key pair                                    | Optional: the key pair LiveKit signs its webhooks with (`POST /api/livekit/webhook`). Set the secret when the key differs from the API key. |
+| `LIVEKIT_CLOUD`                            | `false`                                                  | `true` on LiveKit Cloud: only then the server uses Cloud-only calls (moving a participant, revoking tokens on removal). |
+
+Audio and video (P3, in progress) need a LiveKit server. Without one the office works as before, without media. For a local one in dev mode:
+`docker run --rm --network host livekit/livekit-server:v1.13.11 --dev --bind 0.0.0.0` (or `livekit-server --dev`).
 
 Put local values in `apps/server/.env` (see `apps/server/.env.example`). The file is not committed.
 `npm run dev` reads it at start (restart it after a change); `npm start` does not.

@@ -47,3 +47,41 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 14
+
+  # Real audio and video: a LiveKit server in dev mode (ws://localhost:7880, devkey / secret, the office server's
+  # development defaults) and Chromium with a fake camera and microphone.
+  e2e-media:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Start LiveKit
+        run: docker run -d --name livekit --network host livekit/livekit-server:v1.13.11 --dev --bind 0.0.0.0
+      - name: Wait for LiveKit
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -s -o /dev/null http://localhost:7880/; then exit 0; fi
+            sleep 1
+          done
+          docker logs livekit
+          exit 1
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test e2e/media.spec.ts
+        env:
+          LIVEKIT_E2E: '1'
+      - if: failure()
+        run: docker logs livekit
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-media
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14

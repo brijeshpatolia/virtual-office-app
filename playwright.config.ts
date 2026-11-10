@@ -10,6 +10,10 @@ import { CLIENT_ORIGIN, CLIENT_PORT, DATA_DIR_VAR, SERVER_PORT } from './e2e/env
 // Never run `playwright install` in the dev container: set PW_CHROMIUM_PATH to a local Chromium there
 // (/opt/pw-browsers/chromium). CI installs Playwright's own Chromium.
 
+// e2e/media.spec.ts needs a LiveKit server in dev mode on ws://localhost:7880 (the server's development default):
+// only the 'media' project runs it, and the spec skips itself without LIVEKIT_E2E=1 (CI job e2e-media).
+const MEDIA_SPEC = /media\.spec\.ts$/
+
 // The config also loads in every test worker; only the runner process (no variable yet) creates the folder.
 const dataDir = process.env[DATA_DIR_VAR] ?? createDataDir()
 
@@ -34,11 +38,25 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      testIgnore: MEDIA_SPEC,
       use: {
         ...devices['Desktop Chrome'],
         // Chromium's headless shell (the CI default) denies clipboard writes unless the context grants them.
         permissions: ['clipboard-write'],
         launchOptions: { executablePath: process.env.PW_CHROMIUM_PATH || undefined },
+      },
+    },
+    {
+      // Real media against LiveKit: fake camera and microphone, no permission prompt.
+      name: 'media',
+      testMatch: MEDIA_SPEC,
+      use: {
+        ...devices['Desktop Chrome'],
+        permissions: ['clipboard-write', 'camera', 'microphone'],
+        launchOptions: {
+          executablePath: process.env.PW_CHROMIUM_PATH || undefined,
+          args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+        },
       },
     },
   ],
@@ -60,6 +78,13 @@ export default defineConfig({
         GOOGLE_CLIENT_ID: '',
         GOOGLE_CLIENT_SECRET: '',
         MAP_PATH: '',
+        // The development defaults: a LiveKit dev server on ws://localhost:7880 (devkey / secret).
+        LIVEKIT_URL: '',
+        LIVEKIT_API_KEY: '',
+        LIVEKIT_API_SECRET: '',
+        LIVEKIT_WEBHOOK_KEY: '',
+        LIVEKIT_WEBHOOK_SECRET: '',
+        LIVEKIT_CLOUD: '',
       },
       stdout: 'pipe',
       gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },

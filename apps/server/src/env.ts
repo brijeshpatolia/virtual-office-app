@@ -6,8 +6,14 @@ const SERVER_DIR = fileURLToPath(new URL('..', import.meta.url))
 const REPO_DIR = resolve(SERVER_DIR, '../..')
 export const DEV_AUTH_SECRET = 'dev-only-better-auth-secret-never-use-in-production'
 const DEV_CLIENT_ORIGIN = 'http://localhost:8000'
+// A local LiveKit server in dev mode (`livekit-server --dev`, or the Docker image with --dev): its fixed key pair.
+export const DEV_LIVEKIT = { url: 'ws://localhost:7880', apiKey: 'devkey', apiSecret: 'secret' } as const
 
 const origin = z.url().transform((value) => new URL(value).origin)
+const wsOrigin = z
+  .url()
+  .refine((value) => /^wss?:$/.test(new URL(value).protocol), 'must start with ws:// or wss://')
+  .transform((value) => new URL(value).origin)
 
 const EnvSchema = z.object({
   // Required, so a production server never runs with the development defaults by mistake (npm run dev sets it).
@@ -29,7 +35,26 @@ const EnvSchema = z.object({
   GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
   // Relative paths start at apps/server.
   MAP_PATH: z.string().default('../client/public/assets/map/map.json'),
+  // LiveKit (P3): the server the browsers connect to; the server API uses the same host over http(s).
+  LIVEKIT_URL: wsOrigin.optional(),
+  LIVEKIT_API_KEY: z.string().min(1).optional(),
+  LIVEKIT_API_SECRET: z.string().min(1).optional(),
+  // The key pair LiveKit signs its webhooks with. Default: the API key and secret.
+  LIVEKIT_WEBHOOK_KEY: z.string().min(1).optional(),
+  LIVEKIT_WEBHOOK_SECRET: z.string().min(1).optional(),
+  // 'true' on LiveKit Cloud: only then the server uses Cloud-only APIs (moveParticipant, token revocation).
+  LIVEKIT_CLOUD: z.enum(['true', 'false'], { error: 'LIVEKIT_CLOUD must be true or false' }).optional(),
 })
+
+export interface LiveKitEnv {
+  // ws:// or wss:// origin, given to the browsers in every media grant.
+  url: string
+  apiKey: string
+  apiSecret: string
+  webhookKey: string
+  webhookSecret: string
+  cloud: boolean
+}
 
 export interface Env {
   NODE_ENV: 'development' | 'test' | 'production'
@@ -49,6 +74,7 @@ export interface Env {
   // Set only when both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set.
   google: { clientId: string; clientSecret: string } | undefined
   MAP_PATH: string
+  livekit: LiveKitEnv
 }
 
 export class EnvError extends Error {
@@ -78,9 +104,21 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     if (!e.DATABASE_URL) issues.push('DATABASE_URL is required (PGlite is for development and tests)')
     if (!e.RESEND_API_KEY) issues.push('RESEND_API_KEY is required (production never logs mail)')
     if (!e.EMAIL_FROM) issues.push('EMAIL_FROM is required')
+    if (!e.LIVEKIT_URL?.startsWith('wss://')) issues.push('LIVEKIT_URL is required (wss://)')
+    if (!e.LIVEKIT_API_KEY || e.LIVEKIT_API_KEY === DEV_LIVEKIT.apiKey) issues.push('LIVEKIT_API_KEY is required')
+    if (!e.LIVEKIT_API_SECRET || e.LIVEKIT_API_SECRET === DEV_LIVEKIT.apiSecret || e.LIVEKIT_API_SECRET.length < 32) {
+      issues.push('LIVEKIT_API_SECRET is required (at least 32 characters)')
+    }
   }
   if ((e.GOOGLE_CLIENT_ID === undefined) !== (e.GOOGLE_CLIENT_SECRET === undefined)) {
     issues.push('set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither')
+  }
+  if (e.LIVEKIT_WEBHOOK_SECRET !== undefined && e.LIVEKIT_WEBHOOK_KEY === undefined) {
+    issues.push('LIVEKIT_WEBHOOK_SECRET needs LIVEKIT_WEBHOOK_KEY')
+  }
+  const apiKey = e.LIVEKIT_API_KEY ?? DEV_LIVEKIT.apiKey
+  if (e.LIVEKIT_WEBHOOK_KEY !== undefined && e.LIVEKIT_WEBHOOK_KEY !== apiKey && e.LIVEKIT_WEBHOOK_SECRET === undefined) {
+    issues.push('LIVEKIT_WEBHOOK_KEY differs from LIVEKIT_API_KEY: set LIVEKIT_WEBHOOK_SECRET too')
   }
   if (issues.length > 0) throw new EnvError(issues)
 
@@ -105,5 +143,19 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
         ? { clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET }
         : undefined,
     MAP_PATH: isAbsolute(e.MAP_PATH) ? e.MAP_PATH : resolve(SERVER_DIR, e.MAP_PATH),
+    livekit: liveKitEnv(e),
+  }
+}
+
+function liveKitEnv(e: z.infer<typeof EnvSchema>): LiveKitEnv {
+  const apiKey = e.LIVEKIT_API_KEY ?? DEV_LIVEKIT.apiKey
+  const apiSecret = e.LIVEKIT_API_SECRET ?? DEV_LIVEKIT.apiSecret
+  return {
+    url: e.LIVEKIT_URL ?? DEV_LIVEKIT.url,
+    apiKey,
+    apiSecret,
+    webhookKey: e.LIVEKIT_WEBHOOK_KEY ?? apiKey,
+    webhookSecret: e.LIVEKIT_WEBHOOK_SECRET ?? apiSecret,
+    cloud: e.LIVEKIT_CLOUD === 'true',
   }
 }

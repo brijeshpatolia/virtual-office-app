@@ -13,6 +13,7 @@
     "@colyseus/sdk": "0.18.5",
     "@vo/shared": "*",
     "better-auth": "1.7.7",
+    "livekit-client": "2.23.0",
     "phaser": "4.2.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"

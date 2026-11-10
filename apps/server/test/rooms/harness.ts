@@ -19,6 +19,7 @@ import { expect } from 'vitest'
 import type { OfficeAccess } from '../../src/auth/membership.ts'
 import type { AccessClaims } from '../../src/auth/verifyAccessToken.ts'
 import type { Services } from '../../src/chat/services.ts'
+import type { MediaService } from '../../src/media/service.ts'
 import type { OfficeState, Player } from '../../src/rooms/state.ts'
 import type { OfficeRoomSettings, RoomStore } from '../../src/rooms/store.ts'
 import { createRealtimeServer, listeningPort, loadOfficeMap } from '../../src/server.ts'
@@ -116,7 +117,11 @@ export interface RoomServer {
 }
 
 // services: the P2 services (chat, prefs, moderation) on a test database; without them those requests fail.
-export async function startRoomServer(officeMap: OfficeMap, options: { services?: Services } = {}): Promise<RoomServer> {
+// media: the P3 media service (with a FakeLiveKit); without it media:join answers 'unavailable'.
+export async function startRoomServer(
+  officeMap: OfficeMap,
+  options: { services?: Services; media?: MediaService } = {},
+): Promise<RoomServer> {
   const { publicKey, privateKey } = await generateKeyPair('EdDSA')
   const clock = new FakeClock()
   const store = new FakeStore()
@@ -134,7 +139,7 @@ export async function startRoomServer(officeMap: OfficeMap, options: { services?
   const server: Server = createRealtimeServer({
     httpServer,
     clientOrigin: CLIENT_ORIGIN,
-    roomDeps: { officeMap, verifyAccessToken, getOfficeAccess, store, now: clock.now, services: options.services },
+    roomDeps: { officeMap, verifyAccessToken, getOfficeAccess, store, now: clock.now, services: options.services, media: options.media },
   })
   await server.listen(0)
   const endpoint = `http://127.0.0.1:${listeningPort(httpServer)}`

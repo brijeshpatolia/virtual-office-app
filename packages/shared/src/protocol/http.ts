@@ -39,6 +39,8 @@ export const API = {
   chatUnread: (officeId: string) => `/api/offices/${encodeURIComponent(officeId)}/chat/unread`,
   members: (officeId: string) => `/api/offices/${encodeURIComponent(officeId)}/members`,
   prefs: (orgId: string) => `/api/me/prefs?orgId=${encodeURIComponent(orgId)}`,
+  // LiveKit webhooks (POST, signed with the webhook key; raw body). Not for browsers: no session, no Origin check.
+  livekitWebhook: '/api/livekit/webhook',
 } as const
 
 // Client pages that the server links to (invite links, invitation emails).
