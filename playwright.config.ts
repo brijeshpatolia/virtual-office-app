@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { BUILT, BUILT_DATA_DIR, BUILT_ORIGIN, BUILT_PORT, CLIENT_ORIGIN, CLIENT_PORT, DATA_DIR_VAR, SERVER_PORT } from './e2e/env.ts'
 
 // End-to-end tests in e2e/. They start their own office server (port 2600, NODE_ENV=development) and Vite client
-// (port 8100) with a fresh PGlite database in a temporary folder, removed when the run ends. The dev mailer writes
+// (port 8100; VO_E2E_PORT_OFFSET moves both) with a fresh PGlite database in a temporary folder, removed when the run ends. The dev mailer writes
 // the sign-in codes to dev-mail.log in that folder, where the tests read them.
 // Never run `playwright install` in the dev container: set PW_CHROMIUM_PATH to a local Chromium there
 // (/opt/pw-browsers/chromium). CI installs Playwright's own Chromium.

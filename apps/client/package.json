@@ -12,7 +12,7 @@
     "@colyseus/schema": "5.0.36",
     "@colyseus/sdk": "0.18.5",
     "@vo/shared": "*",
-    "better-auth": "1.7.7",
+    "better-auth": "1.7.31",
     "livekit-client": "2.23.0",
     "phaser": "4.2.1",
     "react": "19.3.1",
@@ -23,6 +23,6 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.1.2",
-    "vite": "8.3.4"
+    "vite": "8.3.8"
   }
 }

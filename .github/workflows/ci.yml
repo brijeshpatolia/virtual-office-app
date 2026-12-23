@@ -38,7 +38,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - run: npm run build --workspace @vo/client
       - run: npm run e2e
+        env:
+          VO_E2E_BUILT: '1'
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -85,3 +88,42 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 14
+
+  # The production image against a real Postgres: it starts, serves the client, refuses strangers, stops cleanly, and
+  # starts again on the same database.
+  image:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: office
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      ORIGIN: https://office.example.com
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build --tag virtual-office .
+      # No real secrets: the check sends no mail.
+      - run: >-
+          docker run --detach --name office --network host
+          --env CLIENT_ORIGIN=$ORIGIN
+          --env BETTER_AUTH_SECRET=ci-only-value-that-protects-nothing
+          --env DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/office
+          --env RESEND_API_KEY=not-a-key
+          --env "EMAIL_FROM=Virtual Office <office@example.com>"
+          --env CLIENT_IP_HEADER=fly-client-ip
+          virtual-office
+      - run: scripts/check-production.sh http://127.0.0.1:8080 $ORIGIN
+      - name: Stop cleanly and start again
+        run: |
+          docker stop -t 30 office
+          test "$(docker inspect --format '{{.State.ExitCode}}' office)" = 0
+          docker start office
+          scripts/check-production.sh http://127.0.0.1:8080 $ORIGIN
+      - if: always()
+        run: docker logs office

@@ -186,7 +186,9 @@ That fails on syntax Node cannot strip and on imports Node cannot resolve, which
 │       │   └── cli/validate-map.ts  The validate:map command
 │       └── test/
 ├── e2e/                        Playwright tests: two browsers in one office, an outsider, and the chat, status and moderation
-├── .github/workflows/ci.yml    Continuous integration: check, then e2e
+├── docs/deploy.md              How to put the product online, step by step
+├── Dockerfile, fly.toml        The production image and its Fly.io settings
+├── .github/workflows/          ci.yml: check, then e2e and the image test. deploy.yml: the deploy, started by hand
 ├── CREDITS.md                  Art credits and license notes
 ├── eslint.config.js
 ├── playwright.config.ts        Starts the e2e server and client
@@ -216,10 +218,15 @@ In development every other variable is optional. In production (`NODE_ENV=produc
 | ------------------------------------------ | -------------------------------------------------------- | -------------------------------------------------------------------------- |
 | `NODE_ENV`                                 | Required: `development` (`npm run dev` sets it; tests: `test`) | Required: `production`                                               |
 | `PORT`                                     | `2567`                                                   | The port the host gives.                                                   |
+| `HOST`                                     | Unset: every address                                     | `0.0.0.0` in the Docker image.                                             |
+| `CLIENT_DIR`                               | Unset: Vite serves the client                            | `apps/client/dist` in the Docker image: this server serves the built client. |
+| `CLIENT_IP_HEADER`                         | Unset: `X-Forwarded-For` with one address                | The header in which the host's proxy puts the visitor's address (`fly-client-ip`). The rate limits trust it, so set it only when the proxy always overwrites it. |
+| `ALERT_EMAIL`                              | Optional                                                 | Optional: gets a mail when the server logs an error (at most one every 15 minutes after the first). |
+| `CONTACT_EMAIL`                            | Optional                                                 | The address on the privacy page (`/privacy`).                              |
 | `CLIENT_ORIGIN`                            | `http://localhost:8000`                                  | Required: the public origin of the client. Only it may call the API with cookies, and invite links point to it. |
 | `BETTER_AUTH_URL`                          | `CLIENT_ORIGIN`                                          | Optional: only when `/api/auth` has another origin than the client. Also the issuer of the realtime token. |
 | `BETTER_AUTH_SECRET`                       | A fixed development value                                | Required: at least 32 characters, not the development value.               |
-| `DATABASE_URL`                             | Unset: PGlite                                            | Required: a Postgres connection string.                                    |
+| `DATABASE_URL`                             | Unset: PGlite                                            | Required: a direct Postgres connection string (the server refuses Neon's `-pooler` address). |
 | `DATA_DIR`                                 | `.data` (from the repository root)                       | Not used.                                                                  |
 | `PGLITE_DIR`                               | `DATA_DIR/pglite` (tests: `memory://`)                   | Not used.                                                                  |
 | `RESEND_API_KEY`                           | Unset: mail goes to the console and `DATA_DIR/dev-mail.log` | Required: mail goes out through Resend.                                 |
@@ -240,6 +247,13 @@ Put local values in `apps/server/.env` (see `apps/server/.env.example`). The fil
 The client reads two more variables. `VITE_SERVER_URL` (unset in development) is the server's own origin when it does not share the client's origin (P1b).
 `OFFICE_SERVER_URL` changes where the Vite dev proxy sends `/api` and `/colyseus` (default `http://127.0.0.1:2567`); the e2e run uses it.
 
+### Production
+
+One Docker image (`Dockerfile`) holds the server and the built client. With `CLIENT_DIR` the server serves the page, the API and the WebSocket (`/colyseus`) on
+one origin, with a strict content security policy (`src/web/securityHeaders.ts`). `fly.toml` runs it on exactly one Fly.io machine, and the **Deploy** workflow
+puts `main` online by hand. **[docs/deploy.md](docs/deploy.md) explains each step.**
+`scripts/check-production.sh <address> <CLIENT_ORIGIN>` checks a running production server; CI runs it against the image.
+
 ### Accounts and companies
 
 - Sign-in is by email code: 6 digits, valid for 5 minutes, stored hashed. A new email gets an account at its first sign-in. There are no passwords.
@@ -253,7 +267,7 @@ The client reads two more variables. `VITE_SERVER_URL` (unset in development) is
   `DELETE /api/offices/:id/invite-links/:linkId` revokes one (the **Links** panel in the header).
 - Removing a member (Better Auth `remove-member`) records the removal: no invite link lets that person back in (403 `removed`), only an
   email invitation that they accept. The links that a removed member, or a member who left, had created are revoked.
-- Guests cannot read the member list, the pending invitations or the full company (403 from `list-members`, `list-invitations` and
+- Only owners and admins can read the pending invitations. Guests also cannot read the member list or the full company (403 from `list-members` and
   `get-full-organization`); the room shows them only names.
 - Names (yours, a company's, an office's) are 1 to 80 characters on one line. Invitation mails leave links and line breaks out of the names
   in them, and go out at most 3 times per company and address and 20 times per inviter in 24 hours (resends included), and 10 times a minute per IP.
@@ -264,7 +278,7 @@ The client reads two more variables. `VITE_SERVER_URL` (unset in development) is
   matchmaker reads it; `/api` routes take at most 32 kB of JSON. Bad JSON, a too large body or an unknown encoding is a 4xx, never a 500.
 - Better Auth's rate limits are on everywhere. Development allows 30 codes and sign-ins per window instead of 3, because all local users share one address.
 - Office access is cached for 60 s and cleared at once when a member is removed, leaves or changes role, or the company is deleted.
-  The room also checks every 60 s and closes the connection of someone who lost access (close code 4101).
+  The open rooms of the company then check at once, and also every 60 s, and close the connection of someone who lost access (close code 4101).
 
 ### Database
 
@@ -281,7 +295,7 @@ npm run generate --workspace @vo/db -- --name <name>
 
 (`npm run db:generate` works too, but the file then gets a random name.)
 `src/schema/auth.ts` comes from the Better Auth CLI. After you change the auth plugins, regenerate it with
-`npx auth@1.7.7 generate --config <file> --output packages/db/src/schema/auth.ts`, where `<file>` exports `auth = createAuth(...)` (a dummy db and mailer will do), then write a migration.
+`npx auth@1.7.31 generate --config <file> --output packages/db/src/schema/auth.ts`, where `<file>` exports `auth = createAuth(...)` (a dummy db and mailer will do), then write a migration.
 
 ### Office room
 
@@ -383,6 +397,8 @@ takes the focus from a button, so Enter then opens the chat.
 
 `npm run e2e` runs the tests in `e2e/` in Chromium. Playwright starts its own office server (port 2600, `NODE_ENV=development`) and Vite client (port 8100),
 so it does not touch `npm run dev` or your `.data`. The server gets a fresh PGlite database in a temporary folder, which is removed at the end; the test reads the sign-in codes from its `dev-mail.log`.
+`VO_E2E_PORT_OFFSET=10` moves the ports, so two checkouts can run at the same time. `VO_E2E_BUILT=1` (after `npm run build`) also tests the built client on one origin (`e2e/built.spec.ts`).
+`e2e/company.spec.ts` invites a member by email and removes them.
 
 - Ann signs up with an email code, creates a company and an office, and copies a member invite link (3 days, 10 people).
   She picks Guest: the arrow keys walk her and leave the role alone, and while the select has the focus they do not walk her. She copies a guest link and revokes it in **Links**.
