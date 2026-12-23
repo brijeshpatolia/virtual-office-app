@@ -1,6 +1,8 @@
 // Shared by playwright.config.ts and the tests. The e2e run has its own ports, so it never meets `npm run dev`.
-export const SERVER_PORT = 2600
-export const CLIENT_PORT = 8100
+// VO_E2E_PORT_OFFSET moves both, so two checkouts can run e2e at the same time (e.g. 10: 2610 and 8110).
+const PORT_OFFSET = Number(process.env.VO_E2E_PORT_OFFSET ?? 0)
+export const SERVER_PORT = 2600 + PORT_OFFSET
+export const CLIENT_PORT = 8100 + PORT_OFFSET
 export const CLIENT_ORIGIN = `http://localhost:${CLIENT_PORT}`
 
 // The server's DATA_DIR (PGlite and dev-mail.log): a temporary folder that playwright.config.ts creates in the

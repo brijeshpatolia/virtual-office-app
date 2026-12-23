@@ -107,9 +107,9 @@ export function registerRoutes(app: Application, deps: RouteDeps): void {
     next()
   })
 
-  // Public: the client shows the Google button only when Google sign-in is configured.
+  // Public: the client shows the Google button and the media controls only when they are configured.
   app.get(API.config, (_req, res) => {
-    res.json({ google: env.google !== undefined } satisfies ClientConfigResponse)
+    res.json({ google: env.google !== undefined, media: deps.media !== undefined } satisfies ClientConfigResponse)
   })
 
   app.get(

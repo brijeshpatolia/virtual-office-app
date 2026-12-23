@@ -1,11 +1,11 @@
 import { API } from '@vo/shared'
 import { gzipSync } from 'node:zlib'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { DEV_LIVEKIT, loadEnv } from '../../src/env.ts'
+import { DEV_LIVEKIT } from '../../src/env.ts'
 import { createLiveKit, type MediaWebhookEvent } from '../../src/media/livekit.ts'
 import { createMediaService, type MediaService } from '../../src/media/service.ts'
 import { startTestApi, type TestApi } from '../http/helpers.ts'
-import { signWebhook, webhookBody } from './helpers.ts'
+import { signWebhook, testLiveKitEnv, webhookBody } from './helpers.ts'
 
 // The route as configureApi registers it: before express.json() and the /api Origin check, with the real adapter
 // (development key pair) and a media service whose handleWebhook only records.
@@ -14,7 +14,7 @@ let handled: MediaWebhookEvent[] = []
 let failing = false
 
 beforeAll(async () => {
-  const base = createMediaService({ livekit: createLiveKit(loadEnv({ NODE_ENV: 'test' }).livekit) })
+  const base = createMediaService({ livekit: createLiveKit(testLiveKitEnv()) })
   const media: MediaService = {
     ...base,
     async handleWebhook(event) {

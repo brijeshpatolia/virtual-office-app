@@ -80,11 +80,11 @@ export const fetchPrefs = (orgId: string): Promise<UserPrefsResponse> => apiRequ
 export const updatePrefs = (orgId: string, body: UpdatePrefsRequest): Promise<UserPrefsResponse> =>
   apiRequest(API.prefs(orgId), UserPrefsResponseSchema, { method: 'PUT', body })
 
-// Sign-in options. Any failure hides the Google button.
-export async function fetchSignInConfig(): Promise<ClientConfigResponse> {
+// What the server offers. Any failure hides the Google button and the media controls.
+export async function fetchServerConfig(): Promise<ClientConfigResponse> {
   try {
     return await apiRequest(API.config, ClientConfigResponseSchema)
   } catch {
-    return { google: false }
+    return { google: false, media: false }
   }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { authClient, authErrorText, unwrap } from '../api/authClient.ts'
-import { fetchSignInConfig } from '../api/endpoints.ts'
+import { fetchServerConfig } from '../api/endpoints.ts'
 import { errorMessage } from '../api/http.ts'
 import { navigate } from '../router/navigation.tsx'
 import {
@@ -30,7 +30,7 @@ export function LoginPage({ next }: { next: string }) {
 
   useEffect(() => {
     let live = true
-    fetchSignInConfig().then((config) => {
+    fetchServerConfig().then((config) => {
       if (live) setGoogle(config.google)
     })
     return () => {

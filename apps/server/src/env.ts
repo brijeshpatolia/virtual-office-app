@@ -22,7 +22,7 @@ const EnvSchema = z.object({
   // The browser origin of the client. Only this origin may call the API with credentials.
   CLIENT_ORIGIN: origin.optional(),
   BETTER_AUTH_SECRET: z.string().min(32).optional(),
-  // The public origin of the auth API. In dev the browser reaches it through the Vite proxy (the client origin).
+  // The public origin of the auth API. Default: CLIENT_ORIGIN (the server serves the client, or the Vite proxy in dev).
   BETTER_AUTH_URL: origin.optional(),
   DATABASE_URL: z.string().min(1).optional(),
   // Local data (PGlite files, dev mail log). Relative paths start at the repository root.
@@ -36,6 +36,7 @@ const EnvSchema = z.object({
   // Relative paths start at apps/server.
   MAP_PATH: z.string().default('../client/public/assets/map/map.json'),
   // LiveKit (P3): the server the browsers connect to; the server API uses the same host over http(s).
+  // Production without any LIVEKIT_* variable runs without audio and video.
   LIVEKIT_URL: wsOrigin.optional(),
   LIVEKIT_API_KEY: z.string().min(1).optional(),
   LIVEKIT_API_SECRET: z.string().min(1).optional(),
@@ -45,6 +46,9 @@ const EnvSchema = z.object({
   // 'true' on LiveKit Cloud: only then the server uses Cloud-only APIs (moveParticipant, token revocation).
   LIVEKIT_CLOUD: z.enum(['true', 'false'], { error: 'LIVEKIT_CLOUD must be true or false' }).optional(),
 })
+
+// One of these set in production turns audio and video on, and then the URL and the key pair are required.
+const LIVEKIT_KEYS = ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'LIVEKIT_WEBHOOK_KEY', 'LIVEKIT_WEBHOOK_SECRET', 'LIVEKIT_CLOUD'] as const
 
 export interface LiveKitEnv {
   // ws:// or wss:// origin, given to the browsers in every media grant.
@@ -74,7 +78,8 @@ export interface Env {
   // Set only when both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set.
   google: { clientId: string; clientSecret: string } | undefined
   MAP_PATH: string
-  livekit: LiveKitEnv
+  // null: no audio and video (production without LIVEKIT_* variables).
+  livekit: LiveKitEnv | null
 }
 
 export class EnvError extends Error {
@@ -100,10 +105,12 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   if (isProduction) {
     if (!e.CLIENT_ORIGIN) issues.push('CLIENT_ORIGIN is required')
     if (!e.BETTER_AUTH_SECRET || e.BETTER_AUTH_SECRET === DEV_AUTH_SECRET) issues.push('BETTER_AUTH_SECRET is required')
-    if (!e.BETTER_AUTH_URL) issues.push('BETTER_AUTH_URL is required')
     if (!e.DATABASE_URL) issues.push('DATABASE_URL is required (PGlite is for development and tests)')
     if (!e.RESEND_API_KEY) issues.push('RESEND_API_KEY is required (production never logs mail)')
     if (!e.EMAIL_FROM) issues.push('EMAIL_FROM is required')
+  }
+  const mediaOff = isProduction && LIVEKIT_KEYS.every((key) => e[key] === undefined)
+  if (isProduction && !mediaOff) {
     if (!e.LIVEKIT_URL?.startsWith('wss://')) issues.push('LIVEKIT_URL is required (wss://)')
     if (!e.LIVEKIT_API_KEY || e.LIVEKIT_API_KEY === DEV_LIVEKIT.apiKey) issues.push('LIVEKIT_API_KEY is required')
     if (!e.LIVEKIT_API_SECRET || e.LIVEKIT_API_SECRET === DEV_LIVEKIT.apiSecret || e.LIVEKIT_API_SECRET.length < 32) {
@@ -143,7 +150,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
         ? { clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET }
         : undefined,
     MAP_PATH: isAbsolute(e.MAP_PATH) ? e.MAP_PATH : resolve(SERVER_DIR, e.MAP_PATH),
-    livekit: liveKitEnv(e),
+    livekit: mediaOff ? null : liveKitEnv(e),
   }
 }
 

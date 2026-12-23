@@ -92,8 +92,9 @@ export const UserSummarySchema = z.object({
 export const OrgSummarySchema = z.object({ id: z.string(), name: z.string(), slug: z.string(), role: OrgRoleSchema })
 export const OfficeSummarySchema = z.object({ id: z.string(), orgId: z.string(), name: z.string() })
 
-// GET /api/config (public): the sign-in options of this server. google: Google sign-in is configured.
-export const ClientConfigResponseSchema = z.object({ google: z.boolean() })
+// GET /api/config (public): what this server offers. google: Google sign-in is configured. media: audio and video
+// (LiveKit) are configured; without it the client shows no media controls.
+export const ClientConfigResponseSchema = z.object({ google: z.boolean(), media: z.boolean() })
 export type ClientConfigResponse = z.infer<typeof ClientConfigResponseSchema>
 
 // GET /api/me (signed in): the user, the companies they belong to and the offices of those companies.

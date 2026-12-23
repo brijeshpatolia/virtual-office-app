@@ -41,7 +41,19 @@ describe('loadEnv', () => {
     expect(loadEnv(PRODUCTION)).toMatchObject({ isProduction: true, CLIENT_ORIGIN: 'https://office.example.com' })
     expect(issuesOf({ ...PRODUCTION, CLIENT_ORIGIN: undefined })).toEqual(['CLIENT_ORIGIN is required'])
     expect(issuesOf({ ...PRODUCTION, BETTER_AUTH_SECRET: DEV_AUTH_SECRET })).toEqual(['BETTER_AUTH_SECRET is required'])
-    expect(issuesOf({ NODE_ENV: 'production' })).toHaveLength(9)
+    expect(issuesOf({ NODE_ENV: 'production' })).toHaveLength(5)
+  })
+
+  it('takes CLIENT_ORIGIN as the auth origin when BETTER_AUTH_URL is not set (the server serves the client)', () => {
+    expect(loadEnv({ ...PRODUCTION, BETTER_AUTH_URL: undefined }).BETTER_AUTH_URL).toBe('https://office.example.com')
+  })
+
+  it('runs without audio and video in production when no LIVEKIT_* variable is set, but not with half of them', () => {
+    const { LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, ...withoutMedia } = PRODUCTION
+    expect(loadEnv(withoutMedia).livekit).toBeNull()
+    expect(issuesOf({ ...withoutMedia, LIVEKIT_URL })).toHaveLength(2)
+    expect(issuesOf({ ...withoutMedia, LIVEKIT_API_KEY, LIVEKIT_API_SECRET })).toEqual(['LIVEKIT_URL is required (wss://)'])
+    expect(issuesOf({ ...withoutMedia, LIVEKIT_CLOUD: 'true' })).toHaveLength(3)
   })
 
   it('uses a local LiveKit dev server in development and needs a real one in production', () => {
@@ -73,7 +85,7 @@ describe('loadEnv', () => {
       webhookKey: 'APIhook',
       webhookSecret: 'h'.repeat(40),
     })
-    expect(loadEnv({ ...PRODUCTION, LIVEKIT_WEBHOOK_KEY: 'APIabc123' }).livekit.webhookSecret).toBe('k'.repeat(40))
+    expect(loadEnv({ ...PRODUCTION, LIVEKIT_WEBHOOK_KEY: 'APIabc123' }).livekit?.webhookSecret).toBe('k'.repeat(40))
     expect(issuesOf({ ...PRODUCTION, LIVEKIT_WEBHOOK_KEY: 'APIhook' })).toEqual([
       'LIVEKIT_WEBHOOK_KEY differs from LIVEKIT_API_KEY: set LIVEKIT_WEBHOOK_SECRET too',
     ])

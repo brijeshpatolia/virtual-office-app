@@ -33,7 +33,7 @@ export async function startServer(env: Env): Promise<RunningServer> {
   const getOfficeAccess = createGetOfficeAccess(database.db)
   const verifyAccessToken = createVerifyAccessToken({ env, auth })
   const services = createServices(database.db)
-  const media = createMediaService({ livekit: createLiveKit(env.livekit), db: database.db })
+  const media = env.livekit === null ? undefined : createMediaService({ livekit: createLiveKit(env.livekit), db: database.db })
 
   const httpServer = createServer()
   const realtime = createRealtimeServer({
@@ -49,7 +49,7 @@ export async function startServer(env: Env): Promise<RunningServer> {
     port: listeningPort(httpServer),
     async close() {
       await realtime.gracefullyShutdown(false)
-      await media.close()
+      await media?.close()
       await database.close()
     },
   }

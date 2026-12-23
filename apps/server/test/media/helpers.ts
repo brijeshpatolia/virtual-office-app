@@ -1,5 +1,13 @@
 import { AccessToken } from 'livekit-server-sdk'
 import { createHash } from 'node:crypto'
+import { loadEnv, type LiveKitEnv } from '../../src/env.ts'
+
+// The development key pair and URL.
+export function testLiveKitEnv(): LiveKitEnv {
+  const { livekit } = loadEnv({ NODE_ENV: 'test' })
+  if (livekit === null) throw new Error('Media is off only in production')
+  return livekit
+}
 
 // A webhook as LiveKit sends it: the event as protobuf JSON (int64 as strings, enums by name), and an
 // Authorization header with a JWT from the webhook key pair whose sha256 claim is the base64 SHA-256 of the body.
