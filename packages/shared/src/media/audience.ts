@@ -1,4 +1,7 @@
-import type { Grid } from '../grid.ts'
+import { AUDIENCE_ENTER_PX, AUDIENCE_EXIT_PX } from '../constants.ts'
+import { distance, rectContains } from '../geometry.ts'
+import { cellKey, lineOfSight, type Grid } from '../grid.ts'
+import { EXIT_HOLD_MS, SPATIAL_CELL_TILES } from '../protocol/media.ts'
 import type { OfficeMap } from '../types.ts'
 
 // The server's audience engine (R4 and R6), as a pure function: the same inputs give the same output.
@@ -96,6 +99,141 @@ export function computeAudiences(
   blocks: AudienceBlocks,
   nowMs: number,
 ): AudienceResult {
-  void [prev, players, map, grids, blocks, nowMs]
-  throw new Error('Not implemented: computeAudiences (P3 server step)')
+  const spots = new Map(players.map((player) => [player.userId, spotOf(player, map)]))
+  const { pairs, faded } = recheckPairs(prev.pairs, spots, grids.wall, blocks, nowMs)
+  joinNearbyPairs(pairs, spots, map.tileWidth * SPATIAL_CELL_TILES, grids.wall, blocks)
+  const lists = allowLists(spots, pairs, blocks)
+
+  const users = new Map<string, UserAudience>()
+  const changes: AudienceChange[] = []
+  for (const { userId, zoneId } of [...spots.values()].sort((a, b) => (a.userId < b.userId ? -1 : 1))) {
+    const before = prev.users.get(userId) ?? { seq: 0, zoneId, allow: [] }
+    const own = changesOf(userId, before, zoneId, (lists.get(userId) ?? []).sort(), faded)
+    const last = own.at(-1)
+    users.set(userId, last === undefined ? before : { seq: last.seq, zoneId: last.zoneId, allow: last.allow })
+    changes.push(...own)
+  }
+  return { next: { users, pairs }, changes }
+}
+
+interface Spot {
+  readonly userId: string
+  readonly x: number
+  readonly y: number
+  // The user's LiveKit room: a room-mode zone, or null for the office room.
+  readonly zoneId: string | null
+  // May hear and be heard by proximity: in a proximity area and not on DND.
+  readonly open: boolean
+}
+
+type Spots = ReadonlyMap<string, Spot>
+
+function spotOf(player: AudiencePlayer, map: OfficeMap): Spot {
+  const { userId, x, y, zoneId, dnd } = player
+  const mode = map.zones.find((zone) => zone.id === zoneId)?.mediaMode
+  if (mode === 'room') return { userId, x, y, zoneId, open: false }
+  const inArea = mode === 'proximity' || (zoneId === '' && map.doors.some((door) => rectContains(door.rect, x, y)))
+  return { userId, x, y, zoneId: null, open: inArea && !dnd }
+}
+
+function isBlocked(blocks: AudienceBlocks, a: string, b: string): boolean {
+  return blocks.get(a)?.has(b) === true || blocks.get(b)?.has(a) === true
+}
+
+function within(a: Spot, b: Spot, range: number, wall: Grid): boolean {
+  return distance(a.x, a.y, b.x, b.y) <= range && lineOfSight(wall, a.x, a.y, b.x, b.y)
+}
+
+// The joined pairs that stay (with the time since when they are out of range), and the ones that faded: they left
+// only because of distance or a wall. Every other pair that is gone left for a privacy-critical reason.
+function recheckPairs(joined: AudienceState['pairs'], spots: Spots, wall: Grid, blocks: AudienceBlocks, nowMs: number) {
+  const pairs = new Map<string, number | null>()
+  const faded = new Set<string>()
+  for (const [key, outSince] of joined) {
+    const [idA = '', idB = ''] = key.split('\n')
+    const a = spots.get(idA)
+    const b = spots.get(idB)
+    if (a === undefined || b === undefined || !a.open || !b.open || isBlocked(blocks, idA, idB)) continue
+    if (within(a, b, AUDIENCE_EXIT_PX, wall)) {
+      pairs.set(key, null)
+      continue
+    }
+    const since = outSince ?? nowMs
+    if (nowMs - since > EXIT_HOLD_MS) faded.add(key)
+    else pairs.set(key, since)
+  }
+  return { pairs, faded }
+}
+
+// Half of the neighbours of a cell: the other half finds the same pairs from its own side.
+const FORWARD_CELLS = [
+  [1, 0],
+  [-1, 1],
+  [0, 1],
+  [1, 1],
+] as const
+
+// Adds the open pairs that are now within AUDIENCE_ENTER_PX with a clear line.
+function joinNearbyPairs(pairs: Map<string, number | null>, spots: Spots, cellPx: number, wall: Grid, blocks: AudienceBlocks): void {
+  const cells = new Map<string, { col: number; row: number; members: Spot[] }>()
+  for (const spot of spots.values()) {
+    if (!spot.open) continue
+    const col = Math.floor(spot.x / cellPx)
+    const row = Math.floor(spot.y / cellPx)
+    const key = cellKey(col, row)
+    const cell = cells.get(key)
+    if (cell === undefined) cells.set(key, { col, row, members: [spot] })
+    else cell.members.push(spot)
+  }
+  const tryJoin = (a: Spot, b: Spot): void => {
+    const key = pairKey(a.userId, b.userId)
+    if (pairs.has(key) || isBlocked(blocks, a.userId, b.userId)) return
+    if (within(a, b, AUDIENCE_ENTER_PX, wall)) pairs.set(key, null)
+  }
+  for (const { col, row, members } of cells.values()) {
+    members.forEach((a, i) => {
+      for (const b of members.slice(i + 1)) tryJoin(a, b)
+    })
+    for (const [dc, dr] of FORWARD_CELLS) {
+      for (const b of cells.get(cellKey(col + dc, row + dr))?.members ?? []) for (const a of members) tryJoin(a, b)
+    }
+  }
+}
+
+// Who each user may hear and be heard by, unsorted; users without anyone are left out.
+function allowLists(spots: Spots, pairs: AudienceState['pairs'], blocks: AudienceBlocks): Map<string, string[]> {
+  const lists = new Map<string, string[]>()
+  const add = (userId: string, other: string): void => {
+    const list = lists.get(userId)
+    if (list === undefined) lists.set(userId, [other])
+    else list.push(other)
+  }
+  for (const key of pairs.keys()) {
+    const [a = '', b = ''] = key.split('\n')
+    add(a, b)
+    add(b, a)
+  }
+  const roomMembers = [...spots.values()].filter((spot) => spot.zoneId !== null)
+  for (const a of roomMembers) {
+    for (const b of roomMembers) {
+      if (a !== b && a.zoneId === b.zoneId && !isBlocked(blocks, a.userId, b.userId)) add(a.userId, b.userId)
+    }
+  }
+  return lists
+}
+
+function changesOf(userId: string, before: UserAudience, zoneId: string | null, allow: readonly string[], faded: ReadonlySet<string>): AudienceChange[] {
+  if (before.zoneId === zoneId) {
+    const now = new Set(allow)
+    const removed = before.allow.filter((id) => !now.has(id))
+    if (removed.length === 0 && allow.length === before.allow.length) return []
+    const critical = removed.some((id) => !faded.has(pairKey(userId, id)))
+    return [{ userId, seq: before.seq + 1, zoneId, allow, removed, critical }]
+  }
+  const changes: AudienceChange[] = []
+  if (before.allow.length > 0) {
+    changes.push({ userId, seq: before.seq + 1, zoneId: before.zoneId, allow: [], removed: before.allow, critical: true })
+  }
+  changes.push({ userId, seq: before.seq + changes.length + 1, zoneId, allow, removed: [], critical: false })
+  return changes
 }
