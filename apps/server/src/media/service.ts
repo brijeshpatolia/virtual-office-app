@@ -99,9 +99,11 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
     const what = `LiveKit ${task.kind} gave up for user ${task.identity} in room ${task.roomName} (${status})`
     const room = parseRoomName(task.roomName)
     if (!task.critical || room === null) return console.error(what)
-    console.error(`ALERT ${what}; media is closed for the user until it works`)
     const key = failedKey(room, task.identity)
     const tasks = failed.get(key) ?? new Map<string, ApiTask>()
+    // One alert per closed call: while LiveKit is down, every retry fails again.
+    if (tasks.has(taskKey(task))) console.warn(`${what} again`)
+    else console.error(`ALERT ${what}; media is closed for the user until it works`)
     if (tasks.size === 0) audit(room, 'media.api_failed', task.identity, { kind: task.kind, status })
     tasks.set(taskKey(task), task)
     failed.set(key, tasks)

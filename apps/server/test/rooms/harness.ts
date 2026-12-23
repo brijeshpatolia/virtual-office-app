@@ -5,6 +5,9 @@ import {
   FEET_OFFSET_Y,
   MSG,
   ROOM_NAME,
+  type MediaAudience,
+  type MediaJoinResponse,
+  type MediaRoom,
   type MoveReject,
   type OfficeMap,
   type OfficeStateView,
@@ -197,8 +200,11 @@ export const STEP_MS = 250
 export class TestPlayer {
   readonly room: OfficeRoomView
   readonly rejects: MoveReject[] = []
-  // Every other server message, in order.
+  // Every other server message, in order. (The SDK gives a message to '*' only when no handler for its own type is
+  // registered, so a test that adds one hides that type from this list.)
   readonly messages: { type: string | number; payload: unknown }[] = []
+  // Answers every media:audience with media:perm_applied, like a client that works. false: a frozen tab.
+  acking = true
   closeCode: number | null = null
   readonly #clock: FakeClock
   #seq = 0
@@ -207,7 +213,10 @@ export class TestPlayer {
     this.room = room
     this.#clock = clock
     room.onMessage(MSG.moveReject, (reject: MoveReject) => this.rejects.push(reject))
-    room.onMessage('*', (type, payload) => this.messages.push({ type, payload }))
+    room.onMessage('*', (type, payload) => {
+      this.messages.push({ type, payload })
+      if (type === MSG.mediaAudience && this.acking) this.ack((payload as MediaAudience).seq)
+    })
     room.onLeave((code) => {
       this.closeCode = code
     })
@@ -219,6 +228,27 @@ export class TestPlayer {
 
   received<T = unknown>(type: string): T[] {
     return this.messages.filter((m) => m.type === type).map((m) => m.payload as T)
+  }
+
+  joinMedia(): Promise<MediaJoinResponse> {
+    return this.room.request(MSG.mediaJoin, {})
+  }
+
+  ack(seq: number): void {
+    this.room.send(MSG.mediaPermApplied, { seq })
+  }
+
+  audiences(): MediaAudience[] {
+    return this.received(MSG.mediaAudience)
+  }
+
+  // The newest list this client got.
+  allow(): string[] | undefined {
+    return this.audiences().at(-1)?.allow
+  }
+
+  grants(): MediaRoom[] {
+    return this.received(MSG.mediaRoom)
   }
 
   serverState(): OfficeState {
@@ -272,6 +302,17 @@ export class TestPlayer {
   async leave(): Promise<void> {
     await this.room.leave(true)
   }
+}
+
+// Closes the server side of the player's WebSocket without a close frame, like a network drop.
+export function dropConnection(p: TestPlayer): void {
+  ;(serverClient(p).ref as unknown as { terminate(): void }).terminate()
+}
+
+export function serverClient(p: TestPlayer) {
+  const client = matchMaker.getLocalRoomById(p.room.roomId).clients.find((c) => c.sessionId === p.sessionId)
+  if (client === undefined) throw new Error('No server client')
+  return client
 }
 
 export function seatState(player: TestPlayer, seatId: string): string | undefined {

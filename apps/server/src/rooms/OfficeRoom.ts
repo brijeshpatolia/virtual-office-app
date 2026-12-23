@@ -10,6 +10,7 @@ import {
   type RoomMethodName,
 } from '@colyseus/core'
 import {
+  AUDIENCE_TICK_MS,
   AWAY_AFTER_MS,
   FEET_OFFSET_Y,
   HIDDEN_AWAY_AFTER_MS,
@@ -26,6 +27,7 @@ import {
   ROOM_CLOSE,
   SIT_RADIUS,
   SitRequestSchema,
+  ZONE_JOIN_COOLDOWN_MS,
   ZoneTracker,
   avatarColor,
   buildGrid,
@@ -61,6 +63,7 @@ import { chatHandlers } from './handlers/chat.ts'
 import type { HandlerContext } from './handlers/context.ts'
 import { mediaHandlers } from './handlers/media.ts'
 import { presenceHandlers } from './handlers/presence.ts'
+import { createRoomMedia, type RoomMedia } from './roomMedia.ts'
 import { OfficeState, Player, Seat } from './state.ts'
 import { DEFAULT_ROOM_SETTINGS, type OfficeRoomSettings, type RoomStore } from './store.ts'
 
@@ -148,6 +151,8 @@ interface Session {
   // server's idle flag. player.status = effectiveStatus of these and the zone.
   chosen: ChosenStatus
   away: boolean
+  // When the user last entered a room-mode zone.
+  roomZoneAt: number
   presenceId: Promise<string | null>
 }
 
@@ -193,6 +198,8 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
     #orgId = ''
     #settings: Promise<OfficeRoomSettings> | null = null
     #guestZoneTypes = DEFAULT_ROOM_SETTINGS.guestZoneTypes
+    // Made at the first join, which tells the room its company. null: no LiveKit.
+    #media: RoomMedia | null = null
     readonly #sessions = new Map<string, Session>()
     readonly #sessionOfUser = new Map<string, string>()
     #accessCheckedAt = now()
@@ -242,14 +249,22 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
           if (orgId === null || orgId === this.#orgId) this.#checkAccessNow()
         }) ?? null
       this.clock.setInterval(() => this.#tick(), TICK_MS)
+      this.clock.setInterval(() => this.#media?.tick(), AUDIENCE_TICK_MS)
     }
 
     override async onJoin(client: OfficeClient) {
       const auth = client.auth
       if (auth === undefined || auth.officeId !== this.#officeId) throw unauthorized()
-      if (this.#orgId === '') this.#orgId = auth.orgId
+      if (this.#orgId === '') {
+        this.#orgId = auth.orgId
+        this.#media = this.#createMedia()
+      }
       if (auth.orgId !== this.#orgId) throw unauthorized()
-      const [settings, statusText] = await Promise.all([this.#loadSettings(), this.#loadStatusText(auth.userId)])
+      const [settings, statusText] = await Promise.all([
+        this.#loadSettings(),
+        this.#loadStatusText(auth.userId),
+        this.#media?.load(auth.userId),
+      ])
       this.#guestZoneTypes = settings.guestZoneTypes
 
       // Everything below is synchronous, so two joins of one user cannot interleave.
@@ -277,6 +292,7 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
         hiddenSince: null,
         chosen: 'available',
         away: false,
+        roomZoneAt: -Infinity,
         presenceId: this.#startPresence(auth.userId),
       }
       this.#sessions.set(client.sessionId, session)
@@ -286,6 +302,12 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
       player.statusText = statusText
       this.#applyStatus(session, player)
       this.state.players.set(client.sessionId, player)
+      this.#media?.start({
+        userId: auth.userId,
+        player,
+        isConnected: () => session.client !== null,
+        send: (type, payload) => session.client?.send(type, payload),
+      })
     }
 
     // A connection closed without consent: keep the player for RECONNECT_SECONDS, if the SDK will try to reconnect.
@@ -308,6 +330,7 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
       session.client = client
       session.reconnection = null
       this.#notifyRole(session)
+      this.#media?.reconnected(session.userId)
     }
 
     // A consented leave, or a dropped client that did not come back in time.
@@ -319,6 +342,7 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
     override async onDispose() {
       this.#stopPrefsListener?.()
       this.#stopAccessListener?.()
+      this.#media?.dispose()
       await Promise.all(this.#disposeTasks.map((task) => task()))
       await Promise.all(this.#pendingWrites)
     }
@@ -330,7 +354,7 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
     #handlerContext(): HandlerContext {
       return {
         services: deps.services,
-        media: deps.media,
+        media: () => this.#media,
         userOf: (client) => {
           const session = this.#sessions.get(client.sessionId)
           const auth = client.auth
@@ -340,9 +364,11 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
         setStatus: (client, chosen, statusText) => {
           const found = this.#lookup(client)
           if (found === null) return null
+          const dndChanged = (found.session.chosen === 'dnd') !== (chosen === 'dnd')
           found.session.chosen = chosen
           if (statusText !== undefined) found.player.statusText = statusText
           this.#markActive(found.session, found.player, now())
+          if (dndChanged) this.#media?.dndChanged(found.session.userId)
           return found.player
         },
         broadcast: (type, payload, except) => {
@@ -371,6 +397,18 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
           this.#disposeTasks.push(task)
         },
         now,
+      }
+    }
+
+    #createMedia(): RoomMedia | null {
+      if (deps.media === undefined) return null
+      try {
+        const { services, media: service } = deps
+        return createRoomMedia({ service, prefs: services?.prefs, self: this.#context, orgId: this.#orgId, officeId: this.#officeId, map, wallGrid, now })
+      } catch (error) {
+        // The office works without media.
+        console.error(`OfficeRoom ${this.#officeId}: no media:`, error)
+        return null
       }
     }
 
@@ -469,16 +507,19 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
       if (budget === null) return 'speed'
       const zone = zoneAt(map, move.x, move.y + FEET_OFFSET_Y)
       if (zone !== null && zone.id !== player.zoneId) {
-        const blocked = this.#entryBlock(session, zone)
+        const blocked = this.#entryBlock(session, zone, at)
         if (blocked !== null) return blocked
       }
       return budget
     }
 
-    #entryBlock(session: Session, zone: ZoneDef) {
+    #entryBlock(session: Session, zone: ZoneDef, at: number): MoveRejectReason | null {
       let occupants = 0
       for (const player of this.state.players.values()) if (player.zoneId === zone.id) occupants++
-      return zoneEntryBlock(zone, { isGuest: session.role === 'guest', guestZoneTypes: this.#guestZoneTypes, occupants })
+      const blocked = zoneEntryBlock(zone, { isGuest: session.role === 'guest', guestZoneTypes: this.#guestZoneTypes, occupants })
+      if (blocked !== null) return blocked
+      // Every entry costs LiveKit calls: walking in and out quickly must not use up the rate of the whole server.
+      return zone.mediaMode === 'room' && at - session.roomZoneAt < ZONE_JOIN_COOLDOWN_MS ? 'cooldown' : null
     }
 
     // Moves the player to an accepted or server-chosen position and updates its zone.
@@ -489,8 +530,15 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
       player.y = pos.y
       player.dir = dir
       player.moving = false
-      player.zoneId = session.zones.update(pos.x, pos.y + FEET_OFFSET_Y, at).zoneId ?? ''
+      const { zoneId, changed } = session.zones.update(pos.x, pos.y + FEET_OFFSET_Y, at)
+      player.zoneId = zoneId ?? ''
+      if (changed && this.#inRoomZone(player)) session.roomZoneAt = at
       this.#applyStatus(session, player)
+      this.#media?.moved(session.userId)
+    }
+
+    #inRoomZone(player: Player): boolean {
+      return zoneDefs.get(player.zoneId)?.mediaMode === 'room'
     }
 
     #markActive(session: Session, player: Player, at: number) {
@@ -502,8 +550,7 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
 
     // The effective status (shared rule): DND, then away, then busy (chosen, or in a zone with mediaMode 'room').
     #applyStatus(session: Session, player: Player) {
-      const inRoomZone = zoneDefs.get(player.zoneId)?.mediaMode === 'room'
-      const status = effectiveStatus({ chosen: session.chosen, away: session.away, inRoomZone })
+      const status = effectiveStatus({ chosen: session.chosen, away: session.away, inRoomZone: this.#inRoomZone(player) })
       if (player.status !== status) player.status = status
       if (player.chosenStatus !== session.chosen) player.chosenStatus = session.chosen
     }
@@ -533,7 +580,7 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
       const near = distance(feet.x, feet.y, seat.x, seat.y) <= SIT_RADIUS
       if (!near || !lineOfSight(wallGrid, feet.x, feet.y, seat.x, seat.y)) return ctx.reject('far')
       const zone = zoneAt(map, seat.x, seat.y)
-      if (zone !== null && zone.id !== player.zoneId && this.#entryBlock(session, zone) !== null) {
+      if (zone !== null && zone.id !== player.zoneId && this.#entryBlock(session, zone, at) !== null) {
         return ctx.reject('not_allowed')
       }
       if (player.seatId !== '') this.#freeSeat(player.seatId, session.userId)
@@ -625,18 +672,20 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
 
     // Ends a session at once: its connection closes with `code`, a pending reconnection is cancelled.
     #close(session: Session, code: number) {
-      this.#remove(session)
+      this.#remove(session, code === ROOM_CLOSE.replaced)
       if (session.client !== null) session.client.leave(code)
       else session.reconnection?.reject(false)
     }
 
-    #remove(session: Session) {
+    // replaced: a new tab of the same user takes over at once.
+    #remove(session: Session, replaced = false) {
       if (this.#sessions.get(session.sessionId) !== session) return
       this.#sessions.delete(session.sessionId)
       if (this.#sessionOfUser.get(session.userId) === session.sessionId) this.#sessionOfUser.delete(session.userId)
       const player = this.state.players.get(session.sessionId)
       if (player !== undefined && player.seatId !== '') this.#freeSeat(player.seatId, session.userId)
       this.state.players.delete(session.sessionId)
+      this.#media?.end(session.userId, { replaced })
       for (const task of this.#sessionEndTasks) task(session.userId)
       const store = deps.store
       if (store === undefined) return

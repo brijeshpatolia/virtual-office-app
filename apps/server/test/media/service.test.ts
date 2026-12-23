@@ -17,6 +17,7 @@ let orgId: string
 let office: MediaRoomRef
 let zone: MediaRoomRef
 let errors: string[]
+let warnings: string[]
 
 beforeAll(async () => {
   handle = await createDb({ PGLITE_DIR: 'memory://' })
@@ -31,7 +32,9 @@ beforeEach(async () => {
   time = new FakeTime()
   media = createMediaService({ livekit: lk, db: handle.db, now: time.now, sleep: time.sleep })
   errors = []
+  warnings = []
   vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => void errors.push(args.map(String).join(' ')))
+  vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => void warnings.push(args.map(String).join(' ')))
   vi.spyOn(console, 'log').mockImplementation(() => undefined)
 })
 afterEach(async () => {
@@ -266,8 +269,9 @@ describe('fail closed', () => {
     // Nothing goes on after that.
     await time.advance(10 * CLOSED_RETRY_MS)
     expect(lk.calls).toHaveLength(11)
-    expect(errors).toHaveLength(2)
-    for (const line of errors) expect(line).toMatch(/^ALERT LiveKit removeParticipant gave up for user u1 in room o_\S+ \(503\);/)
+    // The failed retry adds no second alert.
+    expect(errors).toEqual([expect.stringMatching(/^ALERT LiveKit removeParticipant gave up for user u1 in room o_\S+ \(503\);/)])
+    expect(warnings).toEqual([expect.stringMatching(/^LiveKit removeParticipant gave up .* again$/)])
     expect(await audits()).toEqual([
       {
         actorId: null,

@@ -1,9 +1,9 @@
-import { CloseCode, matchMaker } from '@colyseus/core'
+import { CloseCode } from '@colyseus/core'
 import { Callbacks } from '@colyseus/sdk'
 import { AWAY_AFTER_MS, HIDDEN_AWAY_AFTER_MS, MAX_MESSAGES_PER_SECOND, MSG, ROOM_CLOSE } from '@vo/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ACCESS_RECHECK_MS } from '../../src/rooms/OfficeRoom.ts'
-import { loadMap, seatState, sleep, startRoomServer, waitFor, type RoomServer, type TestPlayer, type TestUser } from './harness.ts'
+import { dropConnection, loadMap, seatState, sleep, startRoomServer, waitFor, type RoomServer, type TestPlayer, type TestUser } from './harness.ts'
 
 const ann: TestUser = { userId: 'u-ann', name: 'Ann', orgId: 'org-a' }
 const ben: TestUser = { userId: 'u-ben', name: 'Ben', orgId: 'org-a' }
@@ -28,13 +28,6 @@ beforeAll(async () => {
 afterAll(() => rs.close())
 
 const usersIn = (p: TestPlayer) => [...p.serverState().players.values()].map((player) => player.userId).sort()
-
-// Closes the server side of the player's WebSocket without a close frame, like a network drop.
-function dropConnection(p: TestPlayer): void {
-  const client = matchMaker.getLocalRoomById(p.room.roomId).clients.find((c) => c.sessionId === p.sessionId)
-  if (client === undefined) throw new Error('No server client')
-  ;(client.ref as unknown as { terminate(): void }).terminate()
-}
 
 describe('OfficeRoom sessions', () => {
   it('replaces the older session when the same user joins again', async () => {

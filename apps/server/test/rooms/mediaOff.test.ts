@@ -2,27 +2,27 @@ import { MSG } from '@vo/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadMap, sleep, startRoomServer, type RoomServer } from './harness.ts'
 
-// The P3 media messages before the server step: registered, so a client that sends them stays connected.
+// A server without LiveKit. (Colyseus allows one server per process, so this is a file of its own.)
 let rs: RoomServer
 
 beforeAll(async () => {
   rs = await startRoomServer(await loadMap())
 })
-afterAll(async () => {
-  await rs.close()
-})
+afterAll(() => rs.close())
 
 describe('media messages without a media service', () => {
   it('answers media:join with unavailable and keeps the client connected', async () => {
     const ann = { userId: 'ann', name: 'Ann', orgId: 'org1' }
     rs.grant(ann, 'office-media')
     const player = await rs.join(ann, 'office-media')
-    expect({ mic: player.server().mic, cam: player.server().cam }).toEqual({ mic: false, cam: false })
-    await expect(player.room.request(MSG.mediaJoin, {})).rejects.toMatchObject({ name: 'rejected', reason: 'unavailable' })
-    player.room.send(MSG.mediaPermApplied, { seq: 1 })
+    await expect(player.joinMedia()).rejects.toMatchObject({ name: 'rejected', reason: 'unavailable' })
+    player.ack(1)
     player.room.send(MSG.mediaState, { mic: true, cam: true })
-    await sleep(50)
+    await player.walk({ x: 368, y: 368 }, { x: 368, y: 512 })
+    await sleep(300)
     expect(player.closeCode).toBeNull()
-    await player.room.leave()
+    expect(player.server()).toMatchObject({ zoneId: 'meeting-room', mic: false, cam: false })
+    expect(player.messages).toEqual([])
+    await player.leave()
   })
 })
