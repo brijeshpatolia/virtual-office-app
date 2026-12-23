@@ -36,3 +36,30 @@ export function webhookBody(event: {
     ...(event.track === undefined ? {} : { track: { sid: event.track.sid, type: 'AUDIO', source: event.track.source } }),
   })
 }
+
+// Lets pending promises (LiveKit calls, queue steps) run.
+export const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+// A clock and a sleep for the API queue and the media service: advance() ends the sleeps that are due, in order.
+export class FakeTime {
+  ms = 1_000
+  #sleepers: { at: number; wake: () => void }[] = []
+  readonly now = (): number => this.ms
+  readonly sleep = (ms: number): Promise<void> => new Promise((wake) => this.#sleepers.push({ at: this.ms + ms, wake }))
+
+  async advance(ms: number): Promise<void> {
+    const end = this.ms + ms
+    await settle()
+    for (let next = this.#next(end); next !== undefined; next = this.#next(end)) {
+      this.ms = Math.max(this.ms, next.at)
+      this.#sleepers = this.#sleepers.filter((sleeper) => sleeper !== next)
+      next.wake()
+      await settle()
+    }
+    this.ms = end
+  }
+
+  #next(end: number) {
+    return this.#sleepers.filter((sleeper) => sleeper.at <= end).sort((a, b) => a.at - b.at)[0]
+  }
+}
