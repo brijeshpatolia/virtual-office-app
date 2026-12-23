@@ -3,7 +3,7 @@ import type { PersonPlan } from './subscriptionPlan.ts'
 
 const NOTHING: PersonPlan = { subscribe: false, volume: 0, video: false, near: false }
 
-// Development test hook (debugHook.ts): sids of tracks that a hostile client holds on to.
+// Development test hook (debugHook.ts): sids of tracks that a hostile client keeps asking for when it should not.
 export const heldTracks = new Set<string>()
 
 // Carries a plan out on the tracks of one room. Repeats nothing: every setSubscribed() is a message to LiveKit.
@@ -27,10 +27,11 @@ export class Subscriber {
 
   apply(plan: ReadonlyMap<string, PersonPlan>): void {
     for (const track of this.#room.remoteTracks()) {
-      if (import.meta.env.DEV && heldTracks.has(track.sid)) continue
       // Only cameras and microphones; screen sharing is a later feature.
       const known = track.source === 'microphone' || track.source === 'camera'
-      this.#applyTo(track, (known ? plan.get(track.identity) : undefined) ?? NOTHING)
+      const person = (known ? plan.get(track.identity) : undefined) ?? NOTHING
+      if (import.meta.env.DEV && !person.subscribe && heldTracks.has(track.sid)) continue
+      this.#applyTo(track, person)
     }
   }
 

@@ -4,6 +4,7 @@ import { FakeLkFactory, type FakeLkRoom, type FakeRemoteTrack } from './fakeLk.t
 import type { LkMediaSource } from './lk.ts'
 import { MediaController, REJOIN_DELAYS_MS } from './mediaController.ts'
 import { DEFAULT_MEDIA_PREFS, type MediaPrefs } from './mediaPrefs.ts'
+import { heldTracks } from './subscriber.ts'
 import { grant, rejected, TestOffice } from './testOffice.ts'
 import { WEAK_AFTER_MS } from './weakConnection.ts'
 
@@ -18,6 +19,7 @@ beforeEach(() => {
   vi.useFakeTimers()
 })
 afterEach(() => {
+  heldTracks.clear()
   vi.useRealTimers()
 })
 
@@ -292,6 +294,22 @@ describe('grants', () => {
     expect(room(1).published.size).toBe(2)
   })
 
+  it('measures a switch until the tracks are published in the new room', async () => {
+    const { lk, office, controller, join } = setup()
+    let publish = () => undefined as void
+    lk.onRoom = (made, index) => {
+      if (index === 1) made.holdPublish = new Promise((resolve) => (publish = resolve))
+    }
+    await join()
+    expect(controller.lastSwitchMs).not.toBeNull()
+    office.room(grant(2, 'meeting'))
+    await settle(400)
+    expect(controller.lastSwitchMs).toBeNull()
+    publish()
+    await settle()
+    expect(controller.lastSwitchMs).toBeGreaterThanOrEqual(400)
+  })
+
   it('stays in the room when a new grant names the same one', async () => {
     const { lk, office, join } = setup()
     await join()
@@ -538,6 +556,24 @@ describe('receiving', () => {
     office.audience(2, [])
     expect(mic).toMatchObject({ desired: false, volume: 0 })
     expect(mic.subscribeCalls).toEqual([true, false])
+  })
+
+  it('lets the browser test ask for a track against the audience, and goes on as usual once it is allowed', async () => {
+    const { office, room, join } = setup()
+    await join()
+    office.place('ann', 140, 100)
+    const camera = trackOf(room(0).addRemote('ann', ['microphone', 'camera']), 'camera')
+    heldTracks.add(camera.sid)
+    camera.setSubscribed(true)
+    camera.setEnabled(false)
+    office.audience(1, [])
+    await settle(1000)
+    expect([camera.desired, camera.subscribed]).toEqual([true, false])
+
+    camera.setAllowed(true)
+    office.audience(2, ['ann'])
+    await settle(1000)
+    expect([camera.subscribed, camera.enabled]).toEqual([true, true])
   })
 
   it('works at most 5 times a second, however often people move', async () => {

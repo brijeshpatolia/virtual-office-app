@@ -29,7 +29,7 @@ export interface MediaDebugSnapshot {
   // Who the server lets hear us, of the people in the LiveKit room.
   listeners: readonly string[]
   remotes: MediaDebugTrack[]
-  // From the media:room message until the tracks are published in the new room.
+  // From the media:room message until the tracks are published in the new room; null while that is under way.
   lastSwitchMs: number | null
 }
 
@@ -82,6 +82,8 @@ export function installMediaDebug(controller: MediaController): () => void {
       if (track === undefined) return false
       heldTracks.add(track.sid)
       track.setSubscribed(true)
+      // Without a tile adaptive streaming would keep the picture off, and the test would prove nothing.
+      if (track.kind === 'video') track.setEnabled(true)
       return true
     },
   }

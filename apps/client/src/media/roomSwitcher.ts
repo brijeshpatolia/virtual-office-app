@@ -22,6 +22,7 @@ export class RoomSwitcher {
   #settled: Promise<unknown> = Promise.resolve()
   #running = false
   #startedAt = 0
+  // From the grant until our tracks are published in its room; null while that is under way.
   lastSwitchMs: number | null = null
 
   constructor(factory: LkFactory, hooks: SwitcherHooks) {
@@ -41,6 +42,7 @@ export class RoomSwitcher {
     this.#target = grant
     if (this.#room !== null && !this.#room.over && this.#room.grant.roomName === grant.roomName) return
     this.#startedAt = performance.now()
+    this.lastSwitchMs = null
     this.#leaveRoom()
     void this.#run()
   }
