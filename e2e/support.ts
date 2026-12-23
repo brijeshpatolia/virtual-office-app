@@ -1,5 +1,5 @@
 import { Client, type Room } from '@colyseus/sdk'
-import { expect, request, type APIRequestContext, type APIResponse, type Browser, type BrowserContext, type Page, type TestInfo } from '@playwright/test'
+import { expect, request, type APIRequestContext, type APIResponse, type Browser, type BrowserContext, type BrowserContextOptions, type Page, type TestInfo } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -41,8 +41,8 @@ export interface Point {
 
 const openContexts = new Set<BrowserContext>()
 
-export async function newPage(browser: Browser): Promise<Page> {
-  const context = await browser.newContext()
+export async function newPage(browser: Browser, options?: BrowserContextOptions): Promise<Page> {
+  const context = await browser.newContext(options)
   openContexts.add(context)
   return context.newPage()
 }
@@ -52,6 +52,25 @@ export async function newPage(browser: Browser): Promise<Page> {
 export async function closePages(): Promise<void> {
   await Promise.all([...openContexts].map((context) => context.close()))
   openContexts.clear()
+}
+
+// Collects what the content security policy of the built client blocks, and page errors. Call it before the first goto.
+export async function watchPolicy(page: Page): Promise<string[]> {
+  const problems: string[] = []
+  // The event names every violation, also the ones that a library catches.
+  await page.exposeFunction('reportViolation', (text: string) => problems.push(text))
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (event) => {
+      const report = (window as unknown as { reportViolation(text: string): void }).reportViolation
+      report(`${event.violatedDirective} blocked ${event.blockedURI} at ${event.sourceFile}:${event.lineNumber}`)
+    })
+  })
+  page.on('pageerror', (error) => problems.push(`page error: ${error.message}`))
+  page.on('console', (message) => {
+    // Chromium reports every blocked script, style and connection there.
+    if (/content security policy|permissions policy/i.test(message.text())) problems.push(message.text())
+  })
+  return problems
 }
 
 // PNGs in E2E_SCREENSHOT_DIR when set, else in the test's output folder; always attached to the report.

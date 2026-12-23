@@ -3,7 +3,8 @@
 Virtual Office is a virtual office in the browser for remote teams.
 Each person has an avatar on a 2D map of the company's office. People walk around, sit at desks, see each other move
 and chat with everyone in the office. They set a status (Available, Busy, Do not disturb), and can block someone.
-Later phases add proximity video, a meeting-room call, screen share and a whiteboard.
+With a LiveKit server they also hear and see the people near them, and everyone in the meeting room is in one call.
+Later phases add screen share and a whiteboard.
 
 The client uses Phaser 4 for the map and React 19 for the pages and the HUD. Vite 8 builds the client.
 The office server runs Express 5 with Better Auth (accounts, companies, invitations) and Colyseus 0.18 (one realtime room per office) on one port.
@@ -187,6 +188,7 @@ That fails on syntax Node cannot strip and on imports Node cannot resolve, which
 │       └── test/
 ├── e2e/                        Playwright tests: two browsers in one office, an outsider, and the chat, status and moderation
 ├── docs/deploy.md              How to put the product online, step by step
+├── docs/media.md               Audio and video: how the server keeps them private
 ├── Dockerfile, fly.toml        The production image and its Fly.io settings
 ├── .github/workflows/          ci.yml: check, then e2e and the image test. deploy.yml: the deploy, started by hand
 ├── CREDITS.md                  Art credits and license notes
@@ -236,9 +238,9 @@ In development every other variable is optional. In production (`NODE_ENV=produc
 | `LIVEKIT_URL`                              | `ws://localhost:7880` (a local LiveKit server in dev mode) | The `wss://` URL of LiveKit Cloud or your LiveKit server. Browsers connect to it. Without any `LIVEKIT_*` variable the server runs without audio and video. |
 | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`    | `devkey`, `secret` (the key pair of LiveKit's `--dev` mode) | Required with `LIVEKIT_URL`: the API key pair; the secret has at least 32 characters. |
 | `LIVEKIT_WEBHOOK_KEY`, `LIVEKIT_WEBHOOK_SECRET` | The API key pair                                    | Optional: the key pair LiveKit signs its webhooks with (`POST /api/livekit/webhook`). Set the secret when the key differs from the API key. |
-| `LIVEKIT_CLOUD`                            | `false`                                                  | `true` on LiveKit Cloud: only then the server uses Cloud-only calls (moving a participant, revoking tokens on removal). |
+| `LIVEKIT_CLOUD`                            | `false`                                                  | `true` on LiveKit Cloud: only then a removal also makes the person's old tokens invalid. |
 
-Audio and video (P3, in progress) need a LiveKit server. Without one the office works as before, without media. For a local one in dev mode:
+Audio and video need a LiveKit server. Without one the office works, but without a call. **[docs/media.md](docs/media.md) explains who can hear whom.** For a local server in dev mode:
 `docker run --rm --network host livekit/livekit-server:v1.13.11 --dev --bind 0.0.0.0` (or `livekit-server --dev`).
 
 Put local values in `apps/server/.env` (see `apps/server/.env.example`). The file is not committed.
@@ -320,7 +322,7 @@ One Colyseus room per office (`joinOrCreate('office', { officeId })`). The rules
 ### Chat
 
 One chat per office, for everyone in it: the bar under the map. It never hides; closed, it is one line with the newest message and the unread badge.
-There are no Nearby or Room tabs yet (they need the media audiences of P3).
+There are no Nearby or Room tabs yet.
 
 - Send: the client sends `chat:send` with a `clientMsgId` (a UUID it makes) and the text. The room checks it and stores it, and only then sends `chat:new`
   to everyone else; the sender gets the stored message as the answer. A retry with the same `clientMsgId` (after a timeout or a reconnect) answers the
@@ -365,10 +367,10 @@ Everyone outside the office's company gets 404, as for the other office routes.
   Busy also shows by itself while you are in the meeting room or the private office (zones with `mediaMode` `room`), unless you chose DND.
   The status you choose lasts for the session: a reconnect keeps it, a new visit starts at Available.
 - Status text: up to 80 characters on one line, saved per company, shown in **People** and on the profile card.
-- Do not disturb: no waves reach you, and no mention notifications. In P3 it also keeps your audio and video out of the open areas.
+- Do not disturb: no waves reach you, and no mention notifications. It also keeps your audio and video out of the open areas.
 - Wave (profile card): the other person sees "Ann waved at you". At most 3 waves per 30 s, and 1 per person per 10 s; never to someone on DND.
 - Block (profile card): you no longer see the person's messages (they fold into "1 message from a blocked person"), and no waves or mentions go between
-  the two of you, in either direction. In P3 a block also removes them from your audio and video. They are not told.
+  the two of you, in either direction. A block also removes them from your audio and video. They are not told.
   The chat waits for your block list: until it has loaded (a failed load is tried again, with a note in the bar), it shows no messages and sends no
   notifications, and Block waits too.
 - **People**: the company's members, online first with their status, then offline. Guests see only the people in the office now.
@@ -582,8 +584,9 @@ Doors and walls are in no zone, so the label disappears there.
 
 ## Status
 
-Phase P0 (new toolchain, the map as data), phase P1a (walkable multiplayer office and accounts, on one machine) and phase P2
-(the global chat, presence status and the privacy states) are done. P1b, the deployment, is still to do; after it comes P3 (proximity audio and video, the meeting room).
+Phase P0 (new toolchain, the map as data), phase P1a (walkable multiplayer office and accounts), phase P2 (the global chat, presence status
+and the privacy states) and phase P3 (proximity audio and video, the meeting-room call) are done. P1b, the deployment, is prepared: the owner starts the first
+deploy (docs/deploy.md). Next: P4 (screen share), P5 (whiteboard), P6 (customization).
 
 Done in P0:
 
@@ -629,7 +632,7 @@ Still open:
 - There is no page yet to list, remove or re-invite members, or to send email invitations: owners and admins use the Better Auth endpoints
   (`/api/auth/organization/remove-member`, `invite-member`) for now.
 - The limits on invitation mails are counted in the memory of the one server process; a restart resets them. So are the chat and wave rate limits.
-- Chat: no retention setting per company yet; no Nearby or Room tabs (P3). After a reload, a muted person's bar learns of the mute only when it sends.
+- Chat: no retention setting per company yet; no Nearby or Room tabs. After a reload, a muted person's bar learns of the mute only when it sends.
   Screen readers hear your own message twice (as it is sent, and as it is stored).
 - On a 390 px wide screen an owner's header (invite controls, status, People, Sign out) is wider than the screen and scrolls sideways; it needs an overflow menu.
 

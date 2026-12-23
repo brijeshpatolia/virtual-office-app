@@ -11,12 +11,14 @@ beforeAll(async () => {
   t = await startMediaRooms()
 })
 afterAll(() => t.close())
-beforeEach(() => {
+beforeEach(async () => {
+  await t.media.queue.drain()
   t.lk.calls.length = 0
   t.lk.minted.length = 0
 })
 
 const rejected = (reason: string) => ({ name: 'rejected', reason })
+// The calls share one queue with a rate limit: `await t.media.queue.drain()` before looking at them.
 const removals = () => t.lk.callsOf('removeParticipant').map((call) => [call.identity, call.roomName])
 const mediaMessages = (p: TestPlayer) => p.messages.filter((m) => m.type === MSG.mediaAudience || m.type === MSG.mediaRoom)
 
@@ -215,7 +217,7 @@ describe('leaving', () => {
     await ben.leave()
   })
 
-  it('removes a kicked user, and one who lost access, from the room they are in', async () => {
+  it('removes a kicked user, and one who lost access, from the room they are in and from the office room', async () => {
     const office = await t.office()
     const ada = await office.enter('Ada', { role: 'admin' })
     const ann = await office.enter('Ann')
@@ -223,15 +225,21 @@ describe('leaving', () => {
     await ann.walk(...PATHS.meetingRoom)
     t.lk.calls.length = 0
     await ada.room.request(MSG.adminKick, { userId: ann.userId })
-    expect(removals()).toEqual([[ann.userId, office.zoneRoom('meeting-room')]])
+    await t.media.queue.drain()
+    // A changed client may have stayed in the office room.
+    expect(removals()).toEqual([
+      [ann.userId, office.zoneRoom('meeting-room')],
+      [ann.userId, office.officeRoom],
+    ])
     await waitFor(() => ann.closeCode === ROOM_CLOSE.kicked, 'ann to be closed')
 
     // The membership ends: no minute check, the clock stands still.
     t.rs.revoke({ userId: ben.userId, name: 'Ben', orgId: office.orgId }, office.officeId)
     t.rs.accessChanged(office.orgId)
     await waitFor(() => ben.closeCode === ROOM_CLOSE.removed, 'ben to be closed')
+    await t.media.queue.drain()
     expect(removals().at(-1)).toEqual([ben.userId, office.officeRoom])
-    expect(removals()).toHaveLength(2)
+    expect(removals()).toHaveLength(3)
     await waitFor(() => ada.allow()?.length === 0, 'ada to lose ben')
     await ada.leave()
   })
@@ -319,6 +327,7 @@ describe('webhook cross-checks', () => {
     const zoneRoom = office.zoneRoom('meeting-room')
     await t.webhook(zoneRoom, 'participant_joined', { identity: ann.userId })
     await t.webhook(zoneRoom, 'participant_joined', { identity: 'stranger' })
+    await t.media.queue.drain()
     expect(removals()).toEqual([
       [ann.userId, zoneRoom],
       ['stranger', zoneRoom],
@@ -329,12 +338,15 @@ describe('webhook cross-checks', () => {
     await t.webhook(zoneRoom, 'participant_joined', { identity: ann.userId })
     expect(t.lk.calls).toEqual([])
     await t.webhook(office.officeRoom, 'participant_joined', { identity: ann.userId })
+    await t.media.queue.drain()
     expect(removals()).toEqual([[ann.userId, office.officeRoom]])
     // With an old token after leaving.
     await ann.leave()
     await waitFor(() => !ben.serverState().players.has(ann.sessionId), 'ann to be gone')
+    await t.media.queue.drain()
     t.lk.calls.length = 0
     await t.webhook(zoneRoom, 'participant_joined', { identity: ann.userId })
+    await t.media.queue.drain()
     expect(removals()).toEqual([[ann.userId, zoneRoom]])
     await vi.waitFor(async () => expect(await office.audits()).toHaveLength(4))
     expect(new Set((await office.audits()).map((row) => row.action))).toEqual(new Set(['media.mismatch']))
@@ -373,6 +385,7 @@ describe('tenant isolation', () => {
     // Zoe in a room of A: removed there, nothing happens to her in B; and the audit row belongs to A.
     t.lk.calls.length = 0
     await t.webhook(a.zoneRoom('meeting-room'), 'participant_joined', { identity: zoe.userId })
+    await t.media.queue.drain()
     expect(t.lk.calls).toEqual([{ method: 'removeParticipant', roomName: a.zoneRoom('meeting-room'), identity: zoe.userId }])
     await vi.waitFor(async () => expect(await a.audits()).toHaveLength(1))
     expect(await b.audits()).toEqual([])

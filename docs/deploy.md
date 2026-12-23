@@ -128,6 +128,10 @@ Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` with `fly secrets import`, as 
 
 3. In LiveKit, open **Settings > Webhooks**. Add `https://office.yourcompany.com/api/livekit/webhook`, signed with the same API key.
 
+The webhook is important: with it, the server finds and removes a person who is in a call where they must not be.
+
+**Watch the minutes.** LiveKit counts each person for as long as they are in a call, also when nobody is near them. One person who stays in the call for 8 hours uses 480 minutes. So the free 5,000 minutes are enough for about 10 such days of one person, or 2 days of a team of five. People save minutes when they leave the call (the phone button) while they work alone.
+
 Without these values the office works, and it shows no camera or microphone controls.
 
 ## Daily use

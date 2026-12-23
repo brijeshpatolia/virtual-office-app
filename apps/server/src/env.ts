@@ -55,7 +55,7 @@ const EnvSchema = z.object({
   // The key pair LiveKit signs its webhooks with. Default: the API key and secret.
   LIVEKIT_WEBHOOK_KEY: z.string().min(1).optional(),
   LIVEKIT_WEBHOOK_SECRET: z.string().min(1).optional(),
-  // 'true' on LiveKit Cloud: only then the server uses Cloud-only APIs (moveParticipant, token revocation).
+  // 'true' on LiveKit Cloud: only then a removal also makes the user's old tokens invalid.
   LIVEKIT_CLOUD: z.enum(['true', 'false'], { error: 'LIVEKIT_CLOUD must be true or false' }).optional(),
 })
 

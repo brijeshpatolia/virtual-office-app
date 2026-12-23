@@ -75,9 +75,11 @@ jobs:
           docker logs livekit
           exit 1
       - run: npx playwright install --with-deps chromium
+      - run: npm run build
       - run: npx playwright test e2e/media.spec.ts
         env:
           LIVEKIT_E2E: '1'
+          VO_E2E_BUILT: '1'
       - if: failure()
         run: docker logs livekit
       - if: failure()

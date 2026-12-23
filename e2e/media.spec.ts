@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test'
 import { API, type CreateInviteLinkResponse } from '../packages/shared/src/protocol/index.ts'
-import { CLIENT_ORIGIN } from './env.ts'
-import { arrive, closePages, enterName, inOffice, newPage, type Point, screenshot, signInWithCode, snapshot } from './support.ts'
+import { BUILT, BUILT_ORIGIN, CLIENT_ORIGIN } from './env.ts'
+import { arrive, closePages, enterName, inOffice, newPage, type Point, screenshot, signInWithCode, snapshot, watchPolicy } from './support.ts'
 
 // Real media against a LiveKit server in dev mode (ws://localhost:7880, devkey / secret), in the 'media' project
 // (fake camera and microphone). CI job e2e-media starts LiveKit in Docker and sets LIVEKIT_E2E=1.
@@ -71,6 +71,8 @@ interface Person {
   name: string
   page: Page
   id: string
+  // What the content security policy blocked (built client only).
+  problems: readonly string[]
 }
 
 const media = (person: Person): Promise<MediaSnapshot | null> => person.page.evaluate(() => window.__voMedia?.snapshot() ?? null)
@@ -176,18 +178,19 @@ async function joinCall(person: Person): Promise<void> {
   )
 }
 
-async function enter(page: Page, name: string): Promise<Person> {
+async function enter(page: Page, name: string, problems: readonly string[]): Promise<Person> {
   const office = await inOffice(page)
   const id = office.players.find((player) => player.sessionId === office.sessionId)?.userId ?? ''
   expect(id, `the user id of ${name}`).not.toBe('')
-  return { name, page, id }
+  return { name, page, id, problems }
 }
 
 const run = Date.now().toString(36)
 const emailOf = (name: string): string => `media-${name.toLowerCase()}-${run}@example.com`
 
-async function createOffice(browser: Browser, name: string): Promise<Person> {
-  const page = await newPage(browser)
+async function createOffice(browser: Browser, name: string, origin = CLIENT_ORIGIN): Promise<Person> {
+  const page = await newPage(browser, { baseURL: origin })
+  const problems = await watchPolicy(page)
   await page.goto('/')
   await signInWithCode(page, emailOf(name))
   await enterName(page, name)
@@ -195,23 +198,25 @@ async function createOffice(browser: Browser, name: string): Promise<Person> {
   await page.getByTestId('office-name').fill('HQ')
   await page.getByTestId('create-company').click()
   await expect(page).toHaveURL(/\/office\/[A-Za-z0-9]+$/)
-  return enter(page, name)
+  return enter(page, name, problems)
 }
 
 async function joinByInvite(browser: Browser, url: string, name: string): Promise<Person> {
   const page = await newPage(browser)
+  const problems = await watchPolicy(page)
   await page.goto(url)
   await page.getByTestId('invite-join').click()
   await signInWithCode(page, emailOf(name))
   await expect(page.getByTestId('invite-join')).toHaveText('Join Loud')
   await page.getByTestId('invite-join').click()
   await enterName(page, name)
-  return enter(page, name)
+  return enter(page, name, problems)
 }
 
 async function inviteUrl(owner: Page): Promise<string> {
-  const officeId = new URL(owner.url()).pathname.split('/').at(-1) ?? ''
-  const response = await owner.request.post(API.inviteLinks(officeId), { data: { role: 'member' }, headers: { origin: CLIENT_ORIGIN } })
+  const { origin, pathname } = new URL(owner.url())
+  const officeId = pathname.split('/').at(-1) ?? ''
+  const response = await owner.request.post(API.inviteLinks(officeId), { data: { role: 'member' }, headers: { origin } })
   expect(response.status()).toBe(201)
   return ((await response.json()) as CreateInviteLinkResponse).url
 }
@@ -225,6 +230,32 @@ async function chooseStatus({ page }: Person, status: 'dnd' | 'available'): Prom
 
 const shots = (testInfo: TestInfo, name: string, ...people: Person[]): Promise<unknown> =>
   Promise.all(people.map((person) => screenshot(person.page, `media-${name}-${person.name.toLowerCase()}`, testInfo)))
+
+// The production setup (as in built.spec.ts) with a call: the content security policy must let LiveKit through. The
+// built client has no __voMedia, so the test looks at what a person sees.
+test('two people see each other in the built client', async ({ browser }, testInfo) => {
+  test.skip(!BUILT, 'needs VO_E2E_BUILT=1 and a build')
+  test.setTimeout(180_000)
+  // New people start in the lobby, a few pixels apart.
+  const dora = await createOffice(browser, 'Dora', BUILT_ORIGIN)
+  const eli = await joinByInvite(browser, await inviteUrl(dora.page), 'Eli')
+  for (const { page } of [dora, eli]) await page.getByTestId('media-join').click()
+
+  for (const [person, other] of [[dora, eli], [eli, dora]] as const) {
+    const tile = person.page.locator(`[data-testid="media-tile"][data-user-id="${other.id}"]`)
+    const look = async () => {
+      await keepVideo(person)
+      await keepVideo(other)
+      const plays = await tile.locator('video').evaluateAll((videos: HTMLVideoElement[]) => videos.some((video) => video.currentTime > 0 && video.videoWidth > 0))
+      return { plays, blocked: [...person.problems] }
+    }
+    await expect.poll(look, { ...SLOW, message: `${person.name} sees ${other.name}` }).toEqual({ plays: true, blocked: [] })
+    await expect(tile).toHaveAttribute('aria-label', new RegExp(`^${other.name}, microphone on`))
+  }
+  await shots(testInfo, 'built', dora, eli)
+  expect([...dora.problems, ...eli.problems]).toEqual([])
+  await closePages()
+})
 
 test.describe('three people in an office', () => {
   // The tests go on where the one before stopped.

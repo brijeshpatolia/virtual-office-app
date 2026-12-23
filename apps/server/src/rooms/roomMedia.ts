@@ -295,6 +295,8 @@ export function createRoomMedia(deps: RoomMediaDeps): RoomMedia {
       // A new tab has the same LiveKit identity: a removal from the office room could hit its new connection. It never
       // starts in a room-mode zone, so the zone room is safe.
       if (!replaced || member.zoneId !== null) void service.removeParticipant(roomRef(member.zoneId), userId)
+      // An honest client left the office room when it entered the zone. One that stayed must not see on who is there.
+      if (!replaced && member.joined && member.zoneId !== null) void service.removeParticipant(roomRef(null), userId)
       if (replaced) return
       members.delete(userId)
       blocks?.drop(userId)

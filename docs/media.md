@@ -29,7 +29,7 @@ When someone walks into the meeting room, the server sends in this order:
 2. `media:audience` for the new room, with the people inside.
 3. `media:room` with the token for the new room. The browser changes its LiveKit connection.
 
-When someone leaves a zone, the server also removes them from the LiveKit room of that zone. It removes people from LiveKit after a kick, after lost access and at the end of the session too. It does not do this in the office room when a new tab replaces an old one, because both tabs have the same LiveKit identity.
+When someone leaves a zone, the server also removes them from the LiveKit room of that zone. It removes people from LiveKit after a kick, after lost access and at the end of the session too, from the zone room and from the office room. It does not do this in the office room when a new tab replaces an old one, because both tabs have the same LiveKit identity.
 
 Each list and each token has a number (`seq`) that only goes up. A browser ignores an older one. So a slow answer to `media:join` cannot send a person back to the old room.
 
@@ -49,7 +49,7 @@ LiveKit also reports to the server (webhooks). If a person joins a LiveKit room 
 
 ## When LiveKit does not answer
 
-If LiveKit is busy or cannot be reached, the server tries a call again, up to five times. Removals and lost permissions go first. If such an important call still fails, the server **fails closed** for that person: no new tokens. It logs one `ALERT` line, writes `media.api_failed` to the audit log and tries again every 30 seconds. When the call works, the person gets a new token without a reload.
+If LiveKit is busy or cannot be reached, the server tries a call again, up to five times. Removals and lost permissions go first. If such an important call still fails, the server **fails closed** for that person: no new tokens. It logs one `ALERT` line, writes `media.api_failed` to the audit log and tries again every 30 seconds. When the call works, a person who is still in the call gets a new token at once. Everyone else presses **Try again**.
 
 ## LiveKit Cloud and your own LiveKit server
 

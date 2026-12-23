@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { BUILT_ORIGIN } from './env.ts'
-import { enterName, inOffice, signInWithCode, walk } from './support.ts'
+import { enterName, inOffice, signInWithCode, walk, watchPolicy } from './support.ts'
 
 // The production setup: the built client, the API and the WebSocket on one origin, with the security headers. Run it
 // with VO_E2E_BUILT=1 after npm run build.
@@ -9,20 +9,7 @@ test('the built client works on the server’s own origin under its content secu
   test.setTimeout(120_000)
   const context = await browser.newContext({ baseURL: BUILT_ORIGIN })
   const page = await context.newPage()
-  const problems: string[] = []
-  // The event names every violation, also the ones that a library catches.
-  await page.exposeFunction('reportViolation', (text: string) => problems.push(text))
-  await page.addInitScript(() => {
-    document.addEventListener('securitypolicyviolation', (event) => {
-      const report = (window as unknown as { reportViolation(text: string): void }).reportViolation
-      report(`${event.violatedDirective} blocked ${event.blockedURI} at ${event.sourceFile}:${event.lineNumber}`)
-    })
-  })
-  page.on('pageerror', (error) => problems.push(`page error: ${error.message}`))
-  page.on('console', (message) => {
-    // Chromium reports every blocked script, style and connection there.
-    if (/content security policy|permissions policy/i.test(message.text())) problems.push(message.text())
-  })
+  const problems = await watchPolicy(page)
 
   const response = await page.goto('/')
   expect(response?.headers()['content-security-policy']).toContain("frame-ancestors 'none'")
