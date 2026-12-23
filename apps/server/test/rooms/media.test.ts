@@ -259,6 +259,23 @@ describe('leaving', () => {
     expect(removals()).toEqual([[first.userId, office.officeRoom]])
   })
 
+  it('removes a user who leaves from a zone also from the office room, where the call of an older tab may still be', async () => {
+    const office = await t.office()
+    const first = await office.enter('Ann')
+    // The new tab does not join media.
+    const second = await t.rs.join({ userId: first.userId, name: 'Ann', orgId: office.orgId }, office.officeId)
+    await waitFor(() => first.closeCode === ROOM_CLOSE.replaced, 'the first tab to close')
+    await second.walk(...PATHS.meetingRoom)
+    await t.media.queue.drain()
+    t.lk.calls.length = 0
+    await second.leave()
+    await waitFor(() => removals().length === 2, 'the removals')
+    expect(removals()).toEqual([
+      [first.userId, office.zoneRoom('meeting-room')],
+      [first.userId, office.officeRoom],
+    ])
+  })
+
   it('removes a replaced session from the zone room only: the new tab starts in the lobby', async () => {
     const office = await t.office()
     const ben = await office.enter('Ben')

@@ -52,7 +52,8 @@ export function MediaLayer({ controller, call, narrow }: MediaLayerProps) {
   }
   return (
     <>
-      <People call={call} narrow={narrow} />
+      {/* The key: every meeting opens as the grid, also after "Show map" in the one before. */}
+      <People key={call.zoneId} call={call} narrow={narrow} />
       <div style={bottomStyle(narrow)}>
         <MediaBanners controller={controller} call={call} />
         <MediaDock controller={controller} call={call} nameOf={(userId) => nameOf(userId) ?? 'Someone'} onLeave={leave} />
@@ -73,7 +74,7 @@ function People({ call, narrow }: { call: MediaSnapshot; narrow: boolean }) {
       {call.zoneId !== null && (
         <button
           type="button"
-          style={{ ...dockButtonStyle, pointerEvents: 'auto', alignSelf: 'flex-start', background: 'rgba(20, 24, 32, 0.9)' }}
+          style={{ ...dockButtonStyle, pointerEvents: 'auto', flex: '0 0 auto', alignSelf: 'flex-start', background: 'rgba(20, 24, 32, 0.9)' }}
           onClick={() => setGrid(true)}
           data-testid="media-grid-open"
         >

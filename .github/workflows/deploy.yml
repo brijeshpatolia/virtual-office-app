@@ -31,7 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for name in check e2e image; do
+          for name in check e2e e2e-media image; do
             result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=$name" --jq '.check_runs[0].conclusion // "missing"')
             echo "$name: $result"
             test "$result" = success || { echo "::error::CI job $name is $result on this commit"; exit 1; }

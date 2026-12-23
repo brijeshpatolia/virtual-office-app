@@ -52,6 +52,7 @@ You need no accounts, no database and no Docker for development.
 The data stays in `.data/` (PGlite in `.data/pglite`). Delete the folder to start again with an empty database.
 
 To try the office without the server, open http://localhost:8000/dev/office. It is a mock office with fake players, in development builds only.
+`?media=off`, `unavailable`, `unreachable`, `denied` or `missing` shows it without audio and video, or with that problem.
 
 ## Architecture (P2)
 

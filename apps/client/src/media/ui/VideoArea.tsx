@@ -10,11 +10,12 @@ export function VideoStrip({ people, narrow, max, children }: { people: readonly
   const { shown, hidden } = fitTiles(people, max + 1)
   return (
     <div role="region" aria-label="People near you" style={stripStyle} data-testid="media-strip">
+      {/* First: with many people the end of the row is off the screen until the user scrolls. */}
+      {children}
       {shown.map((person) => (
         <VideoTile key={person.userId} person={person} size={size} />
       ))}
       <More count={hidden} size={size} />
-      {children}
     </div>
   )
 }
