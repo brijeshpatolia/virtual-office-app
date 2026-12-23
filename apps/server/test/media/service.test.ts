@@ -260,7 +260,8 @@ describe('fail closed', () => {
     expect(await result).toBe('failed')
     expect([closed(), closed('u2'), media.isClosed(orgId, 'annex', 'u1')]).toEqual([true, false, false])
     expect(lk.calls).toHaveLength(5)
-    await time.advance(CLOSED_RETRY_MS)
+    // Each round takes 3.75 to 5.63 s, depending on the jitter of the backoff.
+    await time.advance(CLOSED_RETRY_MS + 5000)
     expect(lk.calls).toHaveLength(10)
     expect([closed(), mine.reopened]).toEqual([true, []])
     await time.advance(CLOSED_RETRY_MS + 10_000)
