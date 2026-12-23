@@ -276,6 +276,8 @@ puts `main` online by hand. **[docs/deploy.md](docs/deploy.md) explains each ste
 - `POST` and the other non-GET calls to our `/api` routes must come from `CLIENT_ORIGIN` (`Origin` header), on top of the SameSite=Lax session cookie.
 - Request bodies: the server refuses a body over 64 KiB (413) and a body without `Content-Length` (411) before Better Auth or the Colyseus
   matchmaker reads it; `/api` routes take at most 32 kB of JSON. Bad JSON, a too large body or an unknown encoding is a 4xx, never a 500.
+- Sign-in codes: with `CLIENT_IP_HEADER` set, one address can ask for 40 codes an hour, and 8 for the same recipient. The other code routes (passwords, email change) are off.
+- In production the log and the alert mails never show the values of a failed database query (`src/ops/safeLog.ts`).
 - Better Auth's rate limits are on everywhere. Development allows 30 codes and sign-ins per window instead of 3, because all local users share one address.
 - Office access is cached for 60 s and cleared at once when a member is removed, leaves or changes role, or the company is deleted.
   The open rooms of the company then check at once, and also every 60 s, and close the connection of someone who lost access (close code 4101).

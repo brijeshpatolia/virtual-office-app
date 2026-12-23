@@ -1,6 +1,7 @@
 import { loadEnv, type Env } from './env.ts'
 import { createMailer } from './mail/mailer.ts'
 import { alertOnConsoleError, createAlerts, type Alerts } from './ops/alerts.ts'
+import { hideQueryValuesInLogs } from './ops/safeLog.ts'
 import { startServer, type RunningServer } from './server.ts'
 
 // A shutdown that takes longer than this ends the process anyway (fly.toml allows a little more).
@@ -41,6 +42,8 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
 try {
   const env = loadEnv()
   alerts = startAlerts(env)
+  // After the alerts, so it cleans what they get too.
+  if (env.isProduction) hideQueryValuesInLogs()
   server = await startServer(env)
   console.log(`Office server (${env.NODE_ENV}) on http://localhost:${server.port}, client ${env.CLIENT_ORIGIN}`)
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => void stop(0))

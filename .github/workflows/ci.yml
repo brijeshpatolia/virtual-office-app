@@ -99,7 +99,8 @@ jobs:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_PASSWORD: postgres
+          # A throwaway database that only this job reaches: no password.
+          POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: office
         ports: ['5432:5432']
         options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 20
@@ -113,7 +114,7 @@ jobs:
           docker run --detach --name office --network host
           --env CLIENT_ORIGIN=$ORIGIN
           --env BETTER_AUTH_SECRET=ci-only-value-that-protects-nothing
-          --env DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/office
+          --env DATABASE_URL=postgres://postgres@127.0.0.1:5432/office
           --env RESEND_API_KEY=not-a-key
           --env "EMAIL_FROM=Virtual Office <office@example.com>"
           --env CLIENT_IP_HEADER=fly-client-ip
