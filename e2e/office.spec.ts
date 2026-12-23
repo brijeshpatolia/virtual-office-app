@@ -3,6 +3,7 @@ import { MOVE_CHECK_BODY } from '../packages/shared/src/movement.ts'
 import { CLIENT_ORIGIN } from './env.ts'
 import {
   arrive,
+  closePages,
   enterName,
   inOffice,
   localPosition,
@@ -29,6 +30,8 @@ const bob = { email: `bob-${run}@example.com`, name: 'Bob' }
 const cleo = { email: `cleo-${run}@example.com`, name: 'Cleo' }
 // Set by the first test, read by the second.
 let annOffice: { id: string; url: string } | undefined
+
+test.afterAll(closePages)
 
 test('two members see each other walk, sit and bump into a wall', async ({ browser }, testInfo) => {
   test.setTimeout(180_000)

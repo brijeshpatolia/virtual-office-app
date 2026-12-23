@@ -12,21 +12,22 @@ import {
 import { CLIENT_ORIGIN } from './env.ts'
 import {
   arrive,
+  closePages,
   enterName,
   enterRoom,
+  type Headless,
   headlessMember,
   inOffice,
   leaveRoom,
   localPosition,
   newPage,
+  type OfficeSnapshot,
   say,
   screenshot,
   signInWithCode,
   snapshot,
   standStill,
   toast,
-  type Headless,
-  type OfficeSnapshot,
 } from './support.ts'
 
 // P2: the office chat, presence status and the privacy and moderation rules, with real browsers and the real
@@ -147,6 +148,7 @@ test.afterAll(async () => {
     await leaveRoom(person).catch(() => undefined)
     await person.api.dispose()
   }
+  await closePages()
 })
 
 test('members chat live, and the history survives a reload and pages back', async ({ browser }, testInfo) => {

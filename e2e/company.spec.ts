@@ -1,11 +1,13 @@
 import { expect, test } from '@playwright/test'
-import { enterName, fromMail, inOffice, newPage, screenshot, signInWithCode, toast } from './support.ts'
+import { closePages, enterName, fromMail, inOffice, newPage, screenshot, signInWithCode, toast } from './support.ts'
 
 // An owner manages the company in the People panel: an invitation by email, and the end of a membership.
 
 const run = Date.now().toString(36)
 const olga = { email: `company-olga-${run}@example.com`, name: 'Olga' }
 const max = { email: `company-max-${run}@example.com`, name: 'Max' }
+
+test.afterAll(closePages)
 
 test('an owner invites by email, cancels an invitation and removes a member', async ({ browser }, testInfo) => {
   // Two browsers that sign up and draw the office in software: more than the default 30 s on a CI runner.

@@ -1,5 +1,5 @@
 import { Client, type Room } from '@colyseus/sdk'
-import { expect, request, type APIRequestContext, type APIResponse, type Browser, type Page, type TestInfo } from '@playwright/test'
+import { expect, request, type APIRequestContext, type APIResponse, type Browser, type BrowserContext, type Page, type TestInfo } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -39,9 +39,19 @@ export interface Point {
   y: number
 }
 
+const openContexts = new Set<BrowserContext>()
+
 export async function newPage(browser: Browser): Promise<Page> {
   const context = await browser.newContext()
+  openContexts.add(context)
   return context.newPage()
+}
+
+// For test.afterAll in every spec that uses newPage. The specs share one browser, and an office page left open keeps
+// drawing in software: it makes the pages of the next spec slow.
+export async function closePages(): Promise<void> {
+  await Promise.all([...openContexts].map((context) => context.close()))
+  openContexts.clear()
 }
 
 // PNGs in E2E_SCREENSHOT_DIR when set, else in the test's output folder; always attached to the report.
