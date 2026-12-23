@@ -219,6 +219,14 @@ class MockOffice {
         }),
       // The mock never changes the own role.
       onRoleChanged: () => () => undefined,
+      joinMedia: async () => {
+        throw rejected('unavailable')
+      },
+      onMediaRoom: () => () => undefined,
+      onMediaAudience: () => () => undefined,
+      sendPermApplied: () => true,
+      sendMediaState: () => true,
+      onLinkState: () => () => undefined,
     }
     Object.assign(window, {
       __voMock: {

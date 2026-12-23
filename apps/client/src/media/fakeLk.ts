@@ -7,6 +7,7 @@ import type {
   LkLocalTrack,
   LkMediaSource,
   LkPublishPermission,
+  LkReceived,
   LkRemoteTrack,
   LkRoom,
   LkSource,
@@ -14,10 +15,9 @@ import type {
 
 // In-memory stand-ins for lk.ts, for unit tests: no browser, no network. FakeLkRoom records every call in `log`
 // (in order), keeps the last setAllowed() (null = never called, which in LiveKit means everyone may subscribe), and
-// lets a test add remote participants and fire any event.
+// lets a test add remote participants, hold a connect() or publish() back, drop the connection and fire any event.
 
 export type FakeLkCall =
-  | { call: 'prepareConnection'; url: string }
   | { call: 'connect'; url: string; token: string; autoSubscribe: boolean }
   | { call: 'disconnect' }
   | { call: 'startAudio' }
@@ -30,7 +30,10 @@ export class FakeLocalTrack implements LkLocalTrack {
   isMuted = false
   deviceId: string
   stopped = false
+  // The next unmute() rejects with this error (the camera is gone or in use).
+  failUnmute: Error | null = null
   readonly attached = new Set<HTMLMediaElement>()
+  readonly #muteHandlers = new Set<() => void>()
 
   constructor(source: LkMediaSource, deviceId = 'default') {
     this.source = source
@@ -38,11 +41,28 @@ export class FakeLocalTrack implements LkLocalTrack {
   }
 
   async mute(): Promise<void> {
-    this.isMuted = true
+    this.setMuted(true)
   }
 
   async unmute(): Promise<void> {
-    this.isMuted = false
+    const failure = this.failUnmute
+    this.failUnmute = null
+    if (failure !== null) throw failure
+    this.setMuted(false)
+  }
+
+  onMuteChange(handler: () => void): () => void {
+    this.#muteHandlers.add(handler)
+    return () => {
+      this.#muteHandlers.delete(handler)
+    }
+  }
+
+  // Also what the SDK does by itself when the device goes away.
+  setMuted(muted: boolean): void {
+    if (muted === this.isMuted) return
+    this.isMuted = muted
+    for (const handler of [...this.#muteHandlers]) handler()
   }
 
   async setDeviceId(deviceId: string): Promise<boolean> {
@@ -68,29 +88,49 @@ export class FakeRemoteTrack implements LkRemoteTrack {
   readonly identity: string
   readonly source: LkSource
   readonly kind: 'audio' | 'video'
-  subscribed = false
+  desired = false
   allowed = false
+  muted = false
   enabled = true
-  volume = 1
+  volume = 0
+  // Every setSubscribed() call, so a test can check that none is repeated.
+  readonly subscribeCalls: boolean[] = []
   readonly attached = new Set<HTMLMediaElement>()
+  readonly #onSubscribed: (track: FakeRemoteTrack, subscribed: boolean) => void
 
-  constructor(identity: string, source: LkSource, sid: string) {
+  constructor(identity: string, source: LkSource, sid: string, onSubscribed: (track: FakeRemoteTrack, subscribed: boolean) => void = () => undefined) {
     this.identity = identity
     this.source = source
     this.sid = sid
     this.kind = source === 'microphone' || source === 'screen_share_audio' ? 'audio' : 'video'
+    this.#onSubscribed = onSubscribed
+  }
+
+  get subscribed(): boolean {
+    return this.desired && this.allowed
   }
 
   setSubscribed(subscribed: boolean): void {
-    this.subscribed = subscribed
+    this.subscribeCalls.push(subscribed)
+    this.#change(() => (this.desired = subscribed))
   }
 
+  // The publisher allows it to us, or takes that back; LiveKit delivers a track that was wanted before.
+  setAllowed(allowed: boolean): void {
+    this.#change(() => (this.allowed = allowed))
+  }
+
+  // As in the SDK: ignored while the track is not wanted.
   setEnabled(enabled: boolean): void {
-    this.enabled = enabled
+    if (this.desired) this.enabled = enabled
   }
 
   setVolume(volume: number): void {
     this.volume = volume
+  }
+
+  async received(): Promise<LkReceived | null> {
+    return this.subscribed ? { bytes: 1000, frames: this.kind === 'video' ? 10 : 0, energy: this.kind === 'audio' ? 1 : 0 } : null
   }
 
   attach(element: HTMLMediaElement): void {
@@ -99,6 +139,12 @@ export class FakeRemoteTrack implements LkRemoteTrack {
 
   detach(element: HTMLMediaElement): void {
     this.attached.delete(element)
+  }
+
+  #change(change: () => void): void {
+    const before = this.subscribed
+    change()
+    if (this.subscribed !== before) this.#onSubscribed(this, this.subscribed)
   }
 }
 
@@ -110,27 +156,56 @@ export class FakeLkRoom implements LkRoom {
   permission: LkPublishPermission = { camera: true, microphone: true }
   // The next connect() rejects with this error (once).
   failConnect: Error | null = null
+  // While set, connect() (or publish()) waits for the promise. disconnect() ends the wait: the call rejects.
+  holdConnect: Promise<void> | null = null
+  holdPublish: Promise<void> | null = null
+  // As the SDK does in the first moments of a connect(): disconnect() returns without ending it.
+  disconnectMissesConnect = false
   readonly published = new Map<LkMediaSource, { track: LkLocalTrack; sid: string }>()
   readonly remotes = new Map<string, FakeRemoteTrack[]>()
   readonly #handlers = new Map<keyof LkEvents, Set<unknown>>()
   #sids = 0
-
-  async prepareConnection(url: string): Promise<void> {
-    this.log.push({ call: 'prepareConnection', url })
-  }
+  readonly #aborts = new Set<() => void>()
 
   async connect(url: string, token: string, options: { autoSubscribe: boolean }): Promise<void> {
     this.log.push({ call: 'connect', url, token, autoSubscribe: options.autoSubscribe })
     const failure = this.failConnect
     this.failConnect = null
     if (failure !== null) throw failure
-    this.#setConnection('connected')
+    this.setConnection('connecting')
+    if (this.holdConnect !== null) await this.#held(this.holdConnect)
+    this.setConnection('connected')
   }
 
   async disconnect(): Promise<void> {
     this.log.push({ call: 'disconnect' })
+    if (this.disconnectMissesConnect && this.connection === 'connecting') return
+    for (const abort of [...this.#aborts]) abort()
+    this.end('CLIENT_INITIATED')
+  }
+
+  // The room ends with this DisconnectReason.
+  end(reason: string): void {
+    if (this.connection === 'disconnected') return
     this.published.clear()
-    this.#setConnection('disconnected')
+    this.setConnection('disconnected')
+    this.emit('disconnected', reason)
+  }
+
+  // A full reconnect as the SDK does it: everyone else is gone, then the tracks are published again with new sids.
+  restart(): void {
+    this.setConnection('reconnecting')
+    for (const identity of this.remoteIdentities()) this.removeRemote(identity)
+    this.republish()
+    this.setConnection('connected')
+  }
+
+  republish(): void {
+    for (const [source, entry] of [...this.published]) {
+      this.published.delete(source)
+      this.emit('localTrackUnpublished', source, entry.sid)
+      this.#publishAs(entry.track)
+    }
   }
 
   async startAudio(): Promise<void> {
@@ -146,11 +221,9 @@ export class FakeLkRoom implements LkRoom {
 
   async publish(track: LkLocalTrack): Promise<string> {
     if (this.connection !== 'connected') throw new Error('not connected')
-    const sid = `TR_${track.source}_${++this.#sids}`
-    this.published.set(track.source, { track, sid })
-    this.log.push({ call: 'publish', source: track.source, sid })
-    this.emit('localTrackPublished', track.source, sid)
-    return sid
+    if (!this.permission[track.source]) throw new Error('insufficient permissions')
+    if (this.holdPublish !== null) await this.#held(this.holdPublish)
+    return this.#publishAs(track)
   }
 
   async unpublish(track: LkLocalTrack): Promise<void> {
@@ -172,7 +245,7 @@ export class FakeLkRoom implements LkRoom {
     return [...this.remotes.keys()]
   }
 
-  remoteTracks(): LkRemoteTrack[] {
+  remoteTracks(): FakeRemoteTrack[] {
     return [...this.remotes.values()].flat()
   }
 
@@ -191,7 +264,8 @@ export class FakeLkRoom implements LkRoom {
 
   // A remote participant joins with these tracks (published, not yet subscribed or allowed).
   addRemote(identity: string, sources: readonly LkSource[] = ['microphone', 'camera']): FakeRemoteTrack[] {
-    const tracks = sources.map((source) => new FakeRemoteTrack(identity, source, `TR_${identity}_${source}`))
+    const changed = (track: FakeRemoteTrack, subscribed: boolean) => this.emit(subscribed ? 'trackSubscribed' : 'trackUnsubscribed', track)
+    const tracks = sources.map((source) => new FakeRemoteTrack(identity, source, `TR_${identity}_${source}`, changed))
     this.remotes.set(identity, tracks)
     this.emit('participantJoined', identity)
     for (const track of tracks) this.emit('trackPublished', track)
@@ -206,40 +280,93 @@ export class FakeLkRoom implements LkRoom {
   // What the server's backstop does with updateParticipant.
   setPublishPermission(permission: LkPublishPermission): void {
     this.permission = { ...permission }
+    for (const [source, entry] of [...this.published]) {
+      if (permission[source]) continue
+      this.published.delete(source)
+      this.emit('localTrackUnpublished', source, entry.sid)
+    }
     this.emit('publishPermission', this.publishPermission())
   }
 
-  #setConnection(state: LkConnection): void {
+  setConnection(state: LkConnection): void {
+    if (state === this.connection) return
     this.connection = state
     this.emit('connection', state)
+  }
+
+  #publishAs(track: LkLocalTrack): string {
+    const sid = `TR_${track.source}_${++this.#sids}`
+    this.published.set(track.source, { track, sid })
+    this.log.push({ call: 'publish', source: track.source, sid })
+    this.emit('localTrackPublished', track.source, sid)
+    return sid
+  }
+
+  async #held(hold: Promise<void>): Promise<void> {
+    let abort = (): void => undefined
+    const aborted = new Promise<never>((_resolve, reject) => {
+      abort = () => reject(new Error('Client initiated disconnect'))
+    })
+    this.#aborts.add(abort)
+    try {
+      await Promise.race([hold, aborted])
+    } finally {
+      this.#aborts.delete(abort)
+    }
   }
 }
 
 export class FakeLkFactory implements LkFactory {
   readonly rooms: FakeLkRoom[] = []
   readonly tracks: FakeLocalTrack[] = []
+  // Prepares each new room before the code under test gets it.
+  onRoom: (room: FakeLkRoom, index: number) => void = () => undefined
   // The next createLocalTracks() rejects with this error (e.g. a NotAllowedError when the user said no).
   failTracks: Error | null = null
+  // createLocalTracks() rejects with this error whenever the device is asked for.
+  readonly broken: Partial<Record<LkMediaSource, Error>> = {}
+  // While set, createLocalTracks() waits for it (the open permission prompt).
+  holdTracks: Promise<void> | null = null
+  readonly trackRequests: LkDeviceChoice[] = []
+  permissions: Record<LkMediaSource, PermissionState | 'unknown'> = { camera: 'prompt', microphone: 'prompt' }
   devices: MediaDeviceInfo[] = []
+  audioUnlocked = false
+
+  unlockAudio(): void {
+    this.audioUnlocked = true
+  }
+
+  releaseAudio(): void {
+    this.audioUnlocked = false
+  }
 
   createRoom(): FakeLkRoom {
     const room = new FakeLkRoom()
     this.rooms.push(room)
+    this.onRoom(room, this.rooms.length - 1)
     return room
   }
 
   async createLocalTracks(choice: LkDeviceChoice): Promise<FakeLocalTrack[]> {
-    const failure = this.failTracks
+    this.trackRequests.push(choice)
+    if (this.holdTracks !== null) await this.holdTracks
+    const asked = (['microphone', 'camera'] as const).filter((source) => choice[source] !== false)
+    const failure = this.failTracks ?? asked.map((source) => this.broken[source]).find((error) => error !== undefined)
     this.failTracks = null
-    if (failure !== null) throw failure
-    const made: FakeLocalTrack[] = []
-    if (choice.microphone !== false) made.push(new FakeLocalTrack('microphone', typeof choice.microphone === 'string' ? choice.microphone : 'default'))
-    if (choice.camera !== false) made.push(new FakeLocalTrack('camera', typeof choice.camera === 'string' ? choice.camera : 'default'))
+    if (failure !== undefined && failure !== null) throw failure
+    const made = asked.map((source) => {
+      const deviceId = choice[source]
+      return new FakeLocalTrack(source, typeof deviceId === 'string' ? deviceId : 'default')
+    })
     this.tracks.push(...made)
     return made
   }
 
   async listDevices(kind: MediaDeviceKind): Promise<MediaDeviceInfo[]> {
     return this.devices.filter((device) => device.kind === kind)
+  }
+
+  async permission(source: LkMediaSource): Promise<PermissionState | 'unknown'> {
+    return this.permissions[source]
   }
 }
