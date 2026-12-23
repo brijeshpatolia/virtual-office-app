@@ -118,7 +118,7 @@ describe('/api guards', () => {
   })
 
   it('tells the client whether Google sign-in is configured', async () => {
-    expect(await api.client().call('/api/config')).toMatchObject({ status: 200, body: { google: false, media: false } })
+    expect(await api.client().call('/api/config')).toMatchObject({ status: 200, body: { google: false, media: false, contactEmail: null } })
     const withGoogle = await startTestApi({ GOOGLE_CLIENT_ID: 'id.apps.example', GOOGLE_CLIENT_SECRET: 'secret' })
     try {
       expect(await withGoogle.client().call('/api/config')).toMatchObject({ status: 200, body: { google: true } })

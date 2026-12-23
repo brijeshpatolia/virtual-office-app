@@ -19,12 +19,24 @@ const EnvSchema = z.object({
   // Required, so a production server never runs with the development defaults by mistake (npm run dev sets it).
   NODE_ENV: z.enum(['development', 'test', 'production'], { error: 'NODE_ENV must be development, test or production' }),
   PORT: z.coerce.number().int().min(0).max(65535).default(2567),
+  // The address to listen on. Unset: all of them, IPv6 too.
+  HOST: z.string().min(1).optional(),
   // The browser origin of the client. Only this origin may call the API with credentials.
   CLIENT_ORIGIN: origin.optional(),
   BETTER_AUTH_SECRET: z.string().min(32).optional(),
   // The public origin of the auth API. Default: CLIENT_ORIGIN (the server serves the client, or the Vite proxy in dev).
   BETTER_AUTH_URL: origin.optional(),
   DATABASE_URL: z.string().min(1).optional(),
+  // The built client (apps/client/dist), served by this server. Unset: the client runs elsewhere (Vite in development).
+  // Relative paths start at the repository root.
+  CLIENT_DIR: z.string().min(1).optional(),
+  // The header in which the host's proxy puts the visitor's address, e.g. fly-client-ip. Set it only when the proxy
+  // always overwrites it: the rate limits trust it. Default: x-forwarded-for with a single address.
+  CLIENT_IP_HEADER: z.string().regex(/^[a-z0-9-]+$/i).transform((value) => value.toLowerCase()).optional(),
+  // Gets a mail when the server logs an error.
+  ALERT_EMAIL: z.email().optional(),
+  // Shown on the privacy page: where people ask for their data or its deletion.
+  CONTACT_EMAIL: z.email().optional(),
   // Local data (PGlite files, dev mail log). Relative paths start at the repository root.
   DATA_DIR: z.string().default('.data'),
   // PGlite directory, or 'memory://'. Default: DATA_DIR/pglite (tests: memory://).
@@ -64,11 +76,17 @@ export interface Env {
   NODE_ENV: 'development' | 'test' | 'production'
   isProduction: boolean
   PORT: number
+  HOST: string | undefined
   CLIENT_ORIGIN: string
   BETTER_AUTH_SECRET: string
   BETTER_AUTH_URL: string
   // Unset: PGlite at PGLITE_DIR.
   DATABASE_URL: string | undefined
+  // Unset: this server does not serve the client.
+  CLIENT_DIR: string | undefined
+  CLIENT_IP_HEADER: string | undefined
+  ALERT_EMAIL: string | undefined
+  CONTACT_EMAIL: string | undefined
   DATA_DIR: string
   PGLITE_DIR: string
   // Development only: the mailer appends every mail here and prints it. Never used in production.
@@ -117,6 +135,9 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       issues.push('LIVEKIT_API_SECRET is required (at least 32 characters)')
     }
   }
+  if (e.DATABASE_URL !== undefined && usesPooler(e.DATABASE_URL)) {
+    issues.push('DATABASE_URL points to a connection pooler: use the direct connection string (the migrations need a session lock)')
+  }
   if ((e.GOOGLE_CLIENT_ID === undefined) !== (e.GOOGLE_CLIENT_SECRET === undefined)) {
     issues.push('set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither')
   }
@@ -136,10 +157,15 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     NODE_ENV: e.NODE_ENV,
     isProduction,
     PORT: e.PORT,
+    HOST: e.HOST,
     CLIENT_ORIGIN: clientOrigin,
     BETTER_AUTH_SECRET: e.BETTER_AUTH_SECRET ?? DEV_AUTH_SECRET,
     BETTER_AUTH_URL: e.BETTER_AUTH_URL ?? clientOrigin,
     DATABASE_URL: e.DATABASE_URL,
+    CLIENT_DIR: e.CLIENT_DIR === undefined || isAbsolute(e.CLIENT_DIR) ? e.CLIENT_DIR : resolve(REPO_DIR, e.CLIENT_DIR),
+    CLIENT_IP_HEADER: e.CLIENT_IP_HEADER,
+    ALERT_EMAIL: e.ALERT_EMAIL,
+    CONTACT_EMAIL: e.CONTACT_EMAIL,
     DATA_DIR: dataDir,
     PGLITE_DIR: pgliteDir === 'memory://' || isAbsolute(pgliteDir) ? pgliteDir : resolve(REPO_DIR, pgliteDir),
     DEV_MAIL_LOG: join(dataDir, 'dev-mail.log'),
@@ -152,6 +178,11 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     MAP_PATH: isAbsolute(e.MAP_PATH) ? e.MAP_PATH : resolve(SERVER_DIR, e.MAP_PATH),
     livekit: mediaOff ? null : liveKitEnv(e),
   }
+}
+
+// Neon names its pooled host <endpoint>-pooler.<region>...
+function usesPooler(connectionString: string): boolean {
+  return URL.canParse(connectionString) && new URL(connectionString).hostname.split('.')[0]?.endsWith('-pooler') === true
 }
 
 function liveKitEnv(e: z.infer<typeof EnvSchema>): LiveKitEnv {

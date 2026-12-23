@@ -16,7 +16,7 @@ import { SignJWT, generateKeyPair, jwtVerify, type CryptoKey } from 'jose'
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { expect } from 'vitest'
-import type { OfficeAccess } from '../../src/auth/membership.ts'
+import type { AccessListener, OfficeAccess } from '../../src/auth/membership.ts'
 import type { AccessClaims } from '../../src/auth/verifyAccessToken.ts'
 import type { Services } from '../../src/chat/services.ts'
 import type { MediaService } from '../../src/media/service.ts'
@@ -111,6 +111,8 @@ export interface RoomServer {
   readonly endpoint: string
   grant(user: TestUser, officeId: string, role?: OrgRole): void
   revoke(user: TestUser, officeId: string): void
+  // A membership change that the server announces (null: of any company).
+  accessChanged(orgId: string | null): void
   token(user: TestUser, officeId: string, options?: { expiresAt?: number; key?: CryptoKey; orgId?: string }): Promise<string>
   join(user: TestUser, officeId: string): Promise<TestPlayer>
   close(): Promise<void>
@@ -135,11 +137,17 @@ export async function startRoomServer(
   }
   const getOfficeAccess = async (userId: string, officeId: string) => access.get(key(userId, officeId)) ?? null
 
+  const accessListeners = new Set<AccessListener>()
+  const onAccessChange = (listener: AccessListener) => {
+    accessListeners.add(listener)
+    return () => accessListeners.delete(listener)
+  }
+
   const httpServer = createServer()
   const server: Server = createRealtimeServer({
     httpServer,
     clientOrigin: CLIENT_ORIGIN,
-    roomDeps: { officeMap, verifyAccessToken, getOfficeAccess, store, now: clock.now, services: options.services, media: options.media },
+    roomDeps: { officeMap, verifyAccessToken, getOfficeAccess, onAccessChange, store, now: clock.now, services: options.services, media: options.media },
   })
   await server.listen(0)
   const endpoint = `http://127.0.0.1:${listeningPort(httpServer)}`
@@ -153,6 +161,9 @@ export async function startRoomServer(
     },
     revoke(user, officeId) {
       access.delete(key(user.userId, officeId))
+    },
+    accessChanged(orgId) {
+      for (const listener of [...accessListeners]) listener(orgId)
     },
     async token(user, officeId, options = {}) {
       const nowSeconds = Math.floor(Date.now() / 1000)

@@ -140,6 +140,25 @@ describe('OfficeRoom sessions', () => {
     await a.leave()
   })
 
+  it('closes the session at once when the membership ends', async () => {
+    const officeId = newOffice()
+    const a = await rs.join(ann, officeId)
+    const b = await rs.join(ben, officeId)
+    rs.revoke(ann, officeId)
+    // Another company's change is no reason to look; the clock stands still, so the minute check does not run.
+    rs.accessChanged('another-company')
+    await sleep(100)
+    expect(a.closeCode).toBeNull()
+    rs.accessChanged(ann.orgId)
+    await waitFor(() => a.closeCode !== null, 'ann to be closed')
+    expect(a.closeCode).toBe(ROOM_CLOSE.removed)
+    // A second change while a check runs is not lost.
+    rs.accessChanged(null)
+    rs.revoke(ben, officeId)
+    rs.accessChanged(null)
+    await waitFor(() => b.closeCode === ROOM_CLOSE.removed, 'ben to be closed')
+  })
+
   it('closes the session of a user who lost access to the office', async () => {
     const officeId = newOffice()
     const a = await rs.join(ann, officeId)

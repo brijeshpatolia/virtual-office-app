@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { API, ChatSendResponseSchema, MSG, ROOM_NAME, type ChatMessage } from '../packages/shared/src/protocol/index.ts'
-import { CLIENT_ORIGIN, e2eDataDir, SERVER_PORT } from './env.ts'
+import { BUILT_DATA_DIR, CLIENT_ORIGIN, e2eDataDir, SERVER_PORT } from './env.ts'
 
 // window.__voOffice of the office page (apps/client/src/game/session/OfficeSession.ts).
 export interface OfficeSnapshot {
@@ -68,24 +68,28 @@ export async function arrive(page: Page, target: Point): Promise<void> {
   expect(near(at.x, target.x) && near(at.y, target.y), message).toBe(true)
 }
 
-// The newest sign-in code mailed to `email`, from the dev mailer's log ({to, subject, text, at} per line).
-async function latestCode(email: string): Promise<string | undefined> {
-  const log = await readFile(join(e2eDataDir(), 'dev-mail.log'), 'utf8').catch(() => '')
-  const mails = log
-    .split('\n')
-    .filter((line) => line !== '')
-    .map((line) => JSON.parse(line) as { to: string; text: string })
-  return mails
-    .filter((mail) => mail.to === email)
-    .at(-1)
-    ?.text.match(/code is (\d{6})/)?.[1]
+// The first group of `pattern` in the newest matching mail to `email`, from the dev mailers' logs ({to, subject, text,
+// at} per line).
+export async function fromMail(email: string, pattern: RegExp): Promise<string> {
+  let found: string | undefined
+  const look = async (): Promise<string | undefined> => {
+    const paths = [join(e2eDataDir(), 'dev-mail.log'), join(e2eDataDir(), BUILT_DATA_DIR, 'dev-mail.log')]
+    const logs = await Promise.all(paths.map((path) => readFile(path, 'utf8').catch(() => '')))
+    found = logs
+      .flatMap((log) => log.split('\n'))
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { to: string; text: string })
+      .filter((mail) => mail.to === email)
+      .map((mail) => mail.text.match(pattern)?.[1])
+      .filter((match) => match !== undefined)
+      .at(-1)
+    return found
+  }
+  await expect.poll(look, { message: `a mail to ${email} with ${String(pattern)}` }).toBeTruthy()
+  return found ?? ''
 }
 
-async function codeFor(email: string): Promise<string> {
-  let code: string | undefined
-  await expect.poll(async () => (code = await latestCode(email)), { message: `sign-in code for ${email}` }).toBeTruthy()
-  return code ?? ''
-}
+const codeFor = (email: string): Promise<string> => fromMail(email, /code is (\d{6})/)
 
 // On the login page: email -> code from the dev mail log -> signed in. New users then get the name prompt.
 export async function signInWithCode(page: Page, email: string): Promise<void> {

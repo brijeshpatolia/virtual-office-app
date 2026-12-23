@@ -136,7 +136,11 @@ export function createAuth({ env, db, mailer }: AuthDeps) {
     socialProviders: env.google ? { google: { clientId: env.google.clientId, clientSecret: env.google.clientSecret } } : {},
     // Better Auth turns these off when NODE_ENV is test; keep them on so tests see production behaviour.
     rateLimit: { enabled: true, customRules: env.NODE_ENV === 'development' ? { ...RATE_LIMITS, ...DEV_RATE_LIMITS } : RATE_LIMITS },
-    advanced: { useSecureCookies: env.isProduction, disableOriginCheck: false },
+    advanced: {
+      useSecureCookies: env.isProduction,
+      disableOriginCheck: false,
+      ...(env.CLIENT_IP_HEADER === undefined ? {} : { ipAddress: { ipAddressHeaders: [env.CLIENT_IP_HEADER] } }),
+    },
     // The realtime JWT comes from GET /api/rt-token (one office, its own audience); Better Auth's session JWT is off.
     // Companies are created with their office through POST /api/companies (auth.api.createOrganization).
     disabledPaths: ['/token', '/organization/create'],
@@ -147,8 +151,9 @@ export function createAuth({ env, db, mailer }: AuthDeps) {
         if (ctx.path === '/organization/invite-member') await countInvitationMail(ctx)
       }),
       after: createAuthMiddleware(async (ctx) => {
-        if (MEMBERSHIP_CHANGES.has(ctx.path)) invalidateOfficeAccess(db)
         if (ctx.path === '/organization/remove-member' || ctx.path === '/organization/leave') await afterMemberLeft(ctx)
+        // A refused request changed nothing.
+        if (MEMBERSHIP_CHANGES.has(ctx.path) && !isAPIError(ctx.context.returned)) invalidateOfficeAccess(db, companyInBody(ctx))
       }),
     },
     plugins: [
@@ -209,6 +214,11 @@ function requireOneRole(role: string): void {
   if (!isOrgRole(role)) {
     throw new APIError('BAD_REQUEST', { code: 'INVALID_ROLE', message: `The role must be exactly one of: ${ORG_ROLES.join(', ')}.` })
   }
+}
+
+// The company of an organization request, when the body names it (else Better Auth took the session's active one).
+function companyInBody(ctx: HookContext): string | null {
+  return isRecord(ctx.body) && typeof ctx.body.organizationId === 'string' ? ctx.body.organizationId : null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

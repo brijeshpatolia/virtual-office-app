@@ -85,6 +85,6 @@ export async function fetchServerConfig(): Promise<ClientConfigResponse> {
   try {
     return await apiRequest(API.config, ClientConfigResponseSchema)
   } catch {
-    return { google: false, media: false }
+    return { google: false, media: false, contactEmail: null }
   }
 }

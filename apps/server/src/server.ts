@@ -1,13 +1,13 @@
 import { defineRoom, defineServer, matchMaker, type Server as ColyseusServer } from '@colyseus/core'
 import { WebSocketTransport } from '@colyseus/ws-transport'
-import { createDb } from '@vo/db'
-import { API, API_ERRORS, ROOM_NAME, parseOfficeMap, validateOfficeMap, type ApiErrorCode, type OfficeMap } from '@vo/shared'
+import { closeOpenPresence, createDb } from '@vo/db'
+import { API, API_ERRORS, COLYSEUS_PATH, ROOM_NAME, parseOfficeMap, validateOfficeMap, type ApiErrorCode, type OfficeMap } from '@vo/shared'
 import { toNodeHandler } from 'better-auth/node'
 import express, { type Application, type ErrorRequestHandler } from 'express'
 import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http'
 import { createAuth } from './auth/auth.ts'
-import { createGetOfficeAccess } from './auth/membership.ts'
+import { createGetOfficeAccess, onOfficeAccessChange } from './auth/membership.ts'
 import { createVerifyAccessToken } from './auth/verifyAccessToken.ts'
 import { createServices } from './chat/services.ts'
 import type { Env } from './env.ts'
@@ -18,6 +18,8 @@ import { createMediaService } from './media/service.ts'
 import { registerLiveKitWebhook } from './media/webhook.ts'
 import { createOfficeRoom, type OfficeRoomDeps } from './rooms/OfficeRoom.ts'
 import { createRoomStore } from './rooms/store.ts'
+import { serveClient } from './web/clientFiles.ts'
+import { securityHeaders } from './web/securityHeaders.ts'
 
 export interface RunningServer {
   port: number
@@ -28,6 +30,8 @@ export interface RunningServer {
 export async function startServer(env: Env): Promise<RunningServer> {
   const officeMap = await loadOfficeMap(env.MAP_PATH)
   const database = await createDb(env)
+  // One server runs the offices, so a session that is still open belongs to a server that stopped without closing it.
+  await closeOpenPresence(database.db)
   const mailer = createMailer(env)
   const auth = createAuth({ env, db: database.db, mailer })
   const getOfficeAccess = createGetOfficeAccess(database.db)
@@ -39,11 +43,20 @@ export async function startServer(env: Env): Promise<RunningServer> {
   const realtime = createRealtimeServer({
     httpServer,
     clientOrigin: env.CLIENT_ORIGIN,
-    roomDeps: { officeMap, verifyAccessToken, getOfficeAccess, store: createRoomStore(database.db), services, media },
+    roomDeps: {
+      officeMap,
+      verifyAccessToken,
+      getOfficeAccess,
+      onAccessChange: (listener) => onOfficeAccessChange(database.db, listener),
+      store: createRoomStore(database.db),
+      services,
+      media,
+    },
     configureExpress: (app) => configureApi(app, { env, db: database.db, auth, mailer, getOfficeAccess, services, media }),
   })
-  await realtime.listen(env.PORT)
+  await realtime.listen(env.PORT, env.HOST)
   // Colyseus binds its request handler in listen(); no request has been read before this line.
+  stripColyseusPrefix(httpServer)
   limitRequestBodies(httpServer)
   return {
     port: listeningPort(httpServer),
@@ -58,6 +71,7 @@ export async function startServer(env: Env): Promise<RunningServer> {
 // Better Auth under /api/auth, the LiveKit webhook, then the other /api routes with JSON 404s and errors.
 export function configureApi(app: Application, deps: RouteDeps): void {
   app.disable('x-powered-by')
+  app.use(securityHeaders(deps.env))
   // Better Auth and the LiveKit webhook (its signature covers the raw bytes) read the raw body, so they go before
   // express.json(). The webhook comes from LiveKit, not the browser: it is also before the /api Origin check.
   app.all(`${API.auth}/*splat`, toNodeHandler(deps.auth))
@@ -67,7 +81,18 @@ export function configureApi(app: Application, deps: RouteDeps): void {
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'not_found' })
   })
+  if (deps.env.CLIENT_DIR !== undefined) serveClient(app, deps.env.CLIENT_DIR)
   app.use(jsonErrors)
+}
+
+// The client reaches Colyseus under COLYSEUS_PATH on its own origin (matchmaking and the WebSocket). In development the
+// Vite proxy takes the prefix off; when this server serves the client it does so itself, before any other listener.
+export function stripColyseusPrefix(httpServer: HttpServer): void {
+  const strip = (req: IncomingMessage): void => {
+    if (req.url?.startsWith(`${COLYSEUS_PATH}/`)) req.url = req.url.slice(COLYSEUS_PATH.length)
+  }
+  httpServer.prependListener('request', strip)
+  httpServer.prependListener('upgrade', strip)
 }
 
 // Larger bodies are refused before any handler reads them.

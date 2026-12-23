@@ -56,6 +56,20 @@ describe('loadEnv', () => {
     expect(issuesOf({ ...withoutMedia, LIVEKIT_CLOUD: 'true' })).toHaveLength(3)
   })
 
+  it('refuses a pooled connection string: the migration lock needs a real session', () => {
+    const pooled = 'postgres://u:p@ep-cool-name-123-pooler.eu-central-1.aws.neon.tech/office?sslmode=require'
+    expect(issuesOf({ ...PRODUCTION, DATABASE_URL: pooled }).join()).toMatch(/direct connection string/)
+    expect(issuesOf({ ...PRODUCTION, DATABASE_URL: pooled.replace('-pooler', '') })).toEqual([])
+  })
+
+  it('reads the hosting settings', () => {
+    const env = loadEnv({ ...PRODUCTION, CLIENT_DIR: 'apps/client/dist', CLIENT_IP_HEADER: 'Fly-Client-IP', ALERT_EMAIL: 'ops@example.com' })
+    expect(env.CLIENT_DIR).toMatch(/^\/.*\/apps\/client\/dist$/)
+    expect(env.CLIENT_IP_HEADER).toBe('fly-client-ip')
+    expect(env).toMatchObject({ ALERT_EMAIL: 'ops@example.com', CONTACT_EMAIL: undefined })
+    expect(issuesOf({ ...PRODUCTION, ALERT_EMAIL: 'nobody' }).join()).toMatch(/ALERT_EMAIL/)
+  })
+
   it('uses a local LiveKit dev server in development and needs a real one in production', () => {
     expect(loadEnv({ NODE_ENV: 'development' }).livekit).toEqual({
       url: DEV_LIVEKIT.url,

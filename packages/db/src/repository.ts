@@ -243,6 +243,18 @@ function usable(now: Date) {
   )
 }
 
+// Fails when the database does not answer.
+export async function pingDb(db: Db): Promise<void> {
+  await db.execute(sql`select 1`)
+}
+
+// Maintenance across all companies, for the start of the server: closes the sessions that a stopped server left open.
+// When they really ended is unknown; the start of the next server is the upper bound.
+export async function closeOpenPresence(db: Db, now = new Date()): Promise<number> {
+  const closed = await db.update(presenceSessions).set({ leftAt: now }).where(isNull(presenceSessions.leftAt)).returning({ id: presenceSessions.id })
+  return closed.length
+}
+
 export function isInviteLinkUsable(link: Pick<InviteLinkRow, 'revokedAt' | 'expiresAt' | 'maxUses' | 'uses'>, now = new Date()): boolean {
   return link.revokedAt === null && link.expiresAt > now && (link.maxUses === null || link.uses < link.maxUses)
 }

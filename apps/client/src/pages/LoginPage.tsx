@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { CLIENT_ROUTES } from '@vo/shared'
 import { authClient, authErrorText, unwrap } from '../api/authClient.ts'
 import { fetchServerConfig } from '../api/endpoints.ts'
 import { errorMessage } from '../api/http.ts'
-import { navigate } from '../router/navigation.tsx'
+import { Link, navigate } from '../router/navigation.tsx'
 import {
   buttonStyle,
   disabled,
@@ -148,6 +149,9 @@ export function LoginPage({ next }: { next: string }) {
           </div>
         </form>
       )}
+      <Link to={CLIENT_ROUTES.privacy} style={{ fontSize: 13 }}>
+        Privacy
+      </Link>
     </Page>
   )
 }

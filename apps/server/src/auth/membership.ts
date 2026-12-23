@@ -18,7 +18,11 @@ interface AccessCache {
   entries: Map<string, { access: OfficeAccess; expiresAt: number }>
   // Bumped by every invalidation, so a lookup that started before it does not store its stale answer.
   generation: number
+  listeners: Set<AccessListener>
 }
+
+// orgId: the company whose members changed; null when it is not known (any of them).
+export type AccessListener = (orgId: string | null) => void
 
 // One cache per database, shared by every getOfficeAccess on it, so auth hooks can invalidate it.
 const caches = new WeakMap<Db, AccessCache>()
@@ -26,17 +30,26 @@ const caches = new WeakMap<Db, AccessCache>()
 function cacheOf(db: Db): AccessCache {
   let cache = caches.get(db)
   if (!cache) {
-    cache = { entries: new Map(), generation: 0 }
+    cache = { entries: new Map(), generation: 0, listeners: new Set() }
     caches.set(db, cache)
   }
   return cache
 }
 
-// Forget cached access after a membership change (member removed, left, role changed, company deleted).
-export function invalidateOfficeAccess(db: Db): void {
+// Forget cached access after a membership change (member removed, left, role changed, company deleted), and let the
+// open offices of the company check it again at once.
+export function invalidateOfficeAccess(db: Db, orgId: string | null = null): void {
   const cache = cacheOf(db)
   cache.entries.clear()
   cache.generation += 1
+  for (const listener of [...cache.listeners]) listener(orgId)
+}
+
+// Calls the listener after each invalidation; returns the function that stops it.
+export function onOfficeAccessChange(db: Db, listener: AccessListener): () => void {
+  const { listeners } = cacheOf(db)
+  listeners.add(listener)
+  return () => listeners.delete(listener)
 }
 
 // Only granted access is cached (60 s); a refusal is always looked up again, so a new member gets in at once.

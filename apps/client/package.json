@@ -16,7 +16,8 @@
     "livekit-client": "2.23.0",
     "phaser": "4.2.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@types/react": "19.3.0",

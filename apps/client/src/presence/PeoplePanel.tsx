@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, type CSSProperties } from 'react'
 import { useEscape } from '../hooks/useEscape.ts'
 import { useSocial } from '../office/social.tsx'
 import { COLORS } from '../ui/pageStyles.ts'
+import { InviteByEmail } from './InviteByEmail.tsx'
 import { mutedTextStyle, panelButtonStyle, popoverStyle } from './panelStyles.ts'
 import { mergePeople, ROLE_LABEL, STATUS_LABEL, type Person } from './people.ts'
 import { StatusDot } from './StatusDot.tsx'
@@ -23,7 +24,7 @@ const rowStyle: CSSProperties = {
 
 // The company's members (guests: the people in the room), online first with their status. A row opens the card.
 export function PeoplePanel({ onClose }: { onClose: () => void }) {
-  const { members, players, self, openProfile } = useSocial()
+  const { members, players, self, api, openProfile } = useSocial()
   const people = useMemo(() => mergePeople(members, players, self.userId), [members, players, self.userId])
   const panel = useRef<HTMLElement>(null)
   useEscape(true, onClose)
@@ -54,6 +55,7 @@ export function PeoplePanel({ onClose }: { onClose: () => void }) {
           </li>
         ))}
       </ul>
+      {(self.role === 'owner' || self.role === 'admin') && api.company && <InviteByEmail company={api.company} />}
     </section>
   )
 }

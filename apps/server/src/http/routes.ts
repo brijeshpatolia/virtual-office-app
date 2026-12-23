@@ -1,4 +1,4 @@
-import { findInviteLinkByTokenHash, forOrg, forUser, isInviteLinkUsable, type Db } from '@vo/db'
+import { findInviteLinkByTokenHash, forOrg, forUser, isInviteLinkUsable, pingDb, type Db } from '@vo/db'
 import {
   ACCESS_TOKEN_TTL_MS,
   API,
@@ -49,6 +49,8 @@ export interface RouteDeps {
 
 export const TEMPLATE_VERSION = 1
 export const DEFAULT_INVITE_LINK_HOURS = 168
+// The health check asks the database at most this often, whoever calls it.
+const HEALTH_CACHE_MS = 10_000
 
 export type Session = NonNullable<Awaited<ReturnType<Auth['api']['getSession']>>>
 export type SessionHandler = (req: Request, res: Response, session: Session) => Promise<void>
@@ -95,6 +97,8 @@ export function registerRoutes(app: Application, deps: RouteDeps): void {
   const { env, db, auth, getOfficeAccess } = deps
   const signedIn = signedInWith(auth)
 
+  const checkDatabase = memoFor(HEALTH_CACHE_MS, () => pingDb(db))
+
   const findInvite = async (token: unknown) => {
     const parsed = InviteTokenSchema.safeParse(token)
     return parsed.success ? findInviteLinkByTokenHash(db, hashToken(parsed.data)) : null
@@ -109,7 +113,18 @@ export function registerRoutes(app: Application, deps: RouteDeps): void {
 
   // Public: the client shows the Google button and the media controls only when they are configured.
   app.get(API.config, (_req, res) => {
-    res.json({ google: env.google !== undefined, media: deps.media !== undefined } satisfies ClientConfigResponse)
+    res.json({ google: env.google !== undefined, media: deps.media !== undefined, contactEmail: env.CONTACT_EMAIL ?? null } satisfies ClientConfigResponse)
+  })
+
+  // Public, for an uptime monitor: 200 while the server and its database answer.
+  app.get(API.health, (_req, res) => {
+    checkDatabase().then(
+      () => res.json({ ok: true }),
+      (error: unknown) => {
+        console.error('Health check failed:', error)
+        res.status(503).json({ ok: false })
+      },
+    )
   })
 
   app.get(
@@ -312,6 +327,15 @@ export function registerRoutes(app: Application, deps: RouteDeps): void {
 
 export function sendError(res: Response, error: ApiErrorCode, message?: string): void {
   res.status(API_ERRORS[error]).json(message === undefined ? { error } : { error, message })
+}
+
+// Runs `task` at most once per ms; callers in between share its result.
+export function memoFor<T>(ms: number, task: () => Promise<T>, now: () => number = Date.now): () => Promise<T> {
+  let last: { at: number; result: Promise<T> } | null = null
+  return () => {
+    if (last === null || now() - last.at >= ms) last = { at: now(), result: task() }
+    return last.result
+  }
 }
 
 export function hashToken(token: string): string {

@@ -52,7 +52,7 @@ import {
   type StandResponse,
   type ZoneDef,
 } from '@vo/shared'
-import type { GetOfficeAccess } from '../auth/membership.ts'
+import type { AccessListener, GetOfficeAccess } from '../auth/membership.ts'
 import type { VerifyAccessToken } from '../auth/verifyAccessToken.ts'
 import type { Services } from '../chat/services.ts'
 import type { MediaService } from '../media/service.ts'
@@ -68,6 +68,9 @@ export interface OfficeRoomDeps {
   officeMap: OfficeMap
   verifyAccessToken: VerifyAccessToken
   getOfficeAccess: GetOfficeAccess
+  // Tells the room that memberships of a company changed (null: of any), so it checks access at once instead of at
+  // the next ACCESS_RECHECK_MS.
+  onAccessChange?: (listener: AccessListener) => () => void
   // Office settings and presence_sessions rows (createRoomStore). Without it the room uses the default settings
   // and records no presence.
   store?: RoomStore
@@ -201,6 +204,9 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
     readonly #sessionEndTasks: ((userId: string) => void)[] = []
     readonly #context: HandlerContext = this.#handlerContext()
     #stopPrefsListener: (() => void) | null = null
+    #stopAccessListener: (() => void) | null = null
+    // A change came while a check was running, which may have read the old state.
+    #accessChangedMeanwhile = false
 
     // Runs during the matchmake request, before the room is found or created. The client learns only "unauthorized".
     static override async onAuth(token: unknown, options: unknown): Promise<RoomAuth> {
@@ -230,6 +236,10 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
         deps.services?.prefs.onChange((orgId, userId, prefs, origin) => {
           const found = orgId === this.#orgId && origin !== context ? this.#playerOf(userId) : null
           if (found !== null && found.player.statusText !== prefs.statusText) found.player.statusText = prefs.statusText
+        }) ?? null
+      this.#stopAccessListener =
+        deps.onAccessChange?.((orgId) => {
+          if (orgId === null || orgId === this.#orgId) this.#checkAccessNow()
         }) ?? null
       this.clock.setInterval(() => this.#tick(), TICK_MS)
     }
@@ -308,6 +318,7 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
 
     override async onDispose() {
       this.#stopPrefsListener?.()
+      this.#stopAccessListener?.()
       await Promise.all(this.#disposeTasks.map((task) => task()))
       await Promise.all(this.#pendingWrites)
     }
@@ -567,9 +578,15 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
       }
     }
 
+    #checkAccessNow() {
+      if (this.#checkingAccess) this.#accessChangedMeanwhile = true
+      else void this.#recheckAccess()
+    }
+
     // Closes the sessions of users who lost access to the office and picks up role changes.
     async #recheckAccess() {
       this.#checkingAccess = true
+      this.#accessChangedMeanwhile = false
       try {
         for (const session of [...this.#sessions.values()]) {
           const access = await deps.getOfficeAccess(session.userId, this.#officeId).catch((error: unknown) => {
@@ -590,6 +607,7 @@ export function createOfficeRoom(deps: OfficeRoomDeps) {
       } finally {
         this.#checkingAccess = false
       }
+      if (this.#accessChangedMeanwhile) await this.#recheckAccess()
     }
 
     // Tells the client its current role, once per change (a dropped client hears it when it reconnects).
