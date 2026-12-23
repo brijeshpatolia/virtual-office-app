@@ -5,6 +5,7 @@ export type Route =
   | { name: 'home' }
   | { name: 'login'; next: string }
   | { name: 'onboarding' }
+  | { name: 'privacy' }
   | { name: 'office'; officeId: string }
   | { name: 'invite'; token: string }
   | { name: 'acceptInvitation'; invitationId: string }
@@ -34,6 +35,7 @@ export function matchRoute(pathname: string, search = '', options: MatchOptions 
   if (path === '/' || path === '') return { name: 'home' }
   if (path === CLIENT_ROUTES.login) return { name: 'login', next: safeNext(new URLSearchParams(search).get('next')) }
   if (path === CLIENT_ROUTES.onboarding) return { name: 'onboarding' }
+  if (path === CLIENT_ROUTES.privacy) return { name: 'privacy' }
   if (options.dev && path === DEV_OFFICE_PATH) return { name: 'devOffice' }
   for (const { prefix, route } of PARAM_ROUTES) {
     if (!path.startsWith(prefix)) continue

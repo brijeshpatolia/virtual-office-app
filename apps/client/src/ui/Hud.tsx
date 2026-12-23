@@ -4,14 +4,14 @@ import { SeatHint } from './SeatHint.tsx'
 import { Toasts } from './Toasts.tsx'
 import { ZoneLabel } from './ZoneLabel.tsx'
 
-export function Hud() {
+export function Hud({ toastTop }: { toastTop?: number }) {
   return (
     <>
-      <Toasts />
+      <Toasts top={toastTop} />
       <div style={hudStyle}>
         <SeatHint />
         <ZoneLabel />
-        <DebugHint />
+        {import.meta.env.DEV && <DebugHint />}
       </div>
     </>
   )

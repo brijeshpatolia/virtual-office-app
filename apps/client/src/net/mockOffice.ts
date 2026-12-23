@@ -28,6 +28,7 @@ import {
 } from '@vo/shared'
 import type { OfficeApi } from '../office/officeApi.ts'
 import { MOCK_LINES, MOCK_OWN, mockChatServer, type MockChatServer } from './mockChat.ts'
+import { MockMedia } from './mockMedia.ts'
 import type { JoinOffice, OfficeConnectionHandle, OfficeLink, Unsubscribe } from './officeLink.ts'
 
 // DEV ONLY: a stand-in for the office server, so the office renders without accounts or a running server
@@ -36,7 +37,7 @@ import type { JoinOffice, OfficeConnectionHandle, OfficeLink, Unsubscribe } from
 // window.__voMock: close(code) simulates a server close (4100 replaced, 4101 removed, 4102 role changed, 4103 kicked,
 // 4001 shutdown), drop() a dropped connection, rejectTo(x, y) a move:reject that snaps the own avatar to (x, y),
 // say(name, text) a chat message from a bot, mentionMe(name) a bot mentioning you, wave(name) a wave from a bot,
-// muteMe(minutes) mutes you (0 unmutes).
+// muteMe(minutes) mutes you (0 unmutes), meet(count) fills the meeting room. mockMedia.ts adds camera and microphone.
 
 type MutablePlayer = { -readonly [K in keyof PlayerState]: PlayerState[K] }
 type MutableSeat = { -readonly [K in keyof SeatState]: SeatState[K] }
@@ -101,11 +102,13 @@ class MockOffice {
   private readonly reconnected = new Signal<[]>()
   private readonly left = new Signal<[number]>()
   private readonly bots: Bot[] = []
+  private readonly media: MockMedia
   private timer: number | undefined
   private lastSeq = 0
 
-  constructor(map: OfficeMap, chat: MockChatServer) {
+  constructor(map: OfficeMap, chat: MockChatServer, media: MockMedia) {
     this.chat = chat
+    this.media = media
     this.map = map
     this.grid = buildGrid(map, ['wall', 'furniture'])
     for (const seat of map.seats) this.seats.set(seat.id, { occupantId: '' })
@@ -131,6 +134,9 @@ class MockOffice {
     if (linus) linus.statusText = 'Heads down until 3pm'
     const ada = this.players.get('mock-bot-ada')
     if (ada) ada.statusText = 'Ask me about the roadmap'
+    for (const bot of [ada, grace]) if (bot) Object.assign(bot, { mic: true, cam: true })
+    if (linus) linus.mic = true
+    media.enter(map, this.players, MOCK_OWN.userId, () => chat.blocked)
     for (const sessionId of this.players.keys()) this.refreshStatus(sessionId)
     this.timer = window.setInterval(() => this.tick(), PATCH_RATE_MS)
     this.later(() => this.botChatter(), 45_000)
@@ -219,11 +225,12 @@ class MockOffice {
         }),
       // The mock never changes the own role.
       onRoleChanged: () => () => undefined,
+      ...this.media.link((state) => this.update(this.own, { mic: state.mic, cam: state.cam })),
     }
     Object.assign(window, {
       __voMock: {
         close: (code: number = ROOM_CLOSE.replaced) => this.close(code),
-        drop: () => this.drop(),
+        drop: (ms?: number) => this.drop(ms),
         rejectTo: (x: number, y: number) => {
           this.update(this.own, { x, y, moving: false })
           this.rejects.emit({ x, y, seq: this.lastSeq, reason: 'collision' })
@@ -236,6 +243,8 @@ class MockOffice {
             this.waves.emit({ fromUserId: bot.userId, fromName: bot.name })
           }
         },
+        meet: (count = 5) => this.fillMeetingRoom(count),
+        ...this.media.controls,
         muteMe: (minutes = 15) => this.chatMuted.emit({ until: this.chat.muteOwn(minutes, Date.now()) }),
       },
     })
@@ -266,6 +275,8 @@ class MockOffice {
       status: 'available',
       chosenStatus: 'available',
       statusText: '',
+      mic: false,
+      cam: false,
     }
     this.players.set(sessionId, player)
     const tracker = new ZoneTracker(this.map, { dwellMs: 0 })
@@ -341,6 +352,17 @@ class MockOffice {
     this.bots.push({ sessionId, path, next: 1 })
   }
 
+  // People standing in the meeting room, some with a camera.
+  private fillMeetingRoom(count: number): void {
+    const names = ['Margaret', 'Ken', 'Barbara', 'Dennis', 'Radia', 'Alan', 'Hedy', 'Tim']
+    for (let i = 0; i < count; i++) {
+      const name = `${names[i % names.length]}${i < names.length ? '' : ` ${i + 1}`}`
+      const player = this.addPlayer(`mock-meet-${i}`, `mock-user-${name.toLowerCase().replace(' ', '-')}`, name, 224 + (i % 8) * 44, 505 + Math.floor(i / 8) * 40)
+      Object.assign(player, { mic: i % 4 !== 1, cam: i % 3 !== 2 })
+      this.refreshStatus(`mock-meet-${i}`)
+    }
+  }
+
   private signalFor(player: PlayerState): Signal<[]> {
     let signal = this.changeHandlers.get(player)
     if (!signal) this.changeHandlers.set(player, (signal = new Signal()))
@@ -400,11 +422,16 @@ class MockOffice {
     }
     for (const player of [...this.dirty]) this.changeHandlers.get(player)?.emit()
     this.dirty.clear()
+    this.media.tick()
   }
 
-  private drop(): void {
+  private drop(ms = 1500): void {
     this.dropped.emit()
-    window.setTimeout(() => this.reconnected.emit(), 1500)
+    this.media.connection('down')
+    window.setTimeout(() => {
+      this.reconnected.emit()
+      this.media.connection('up')
+    }, ms)
   }
 
   private close(code: number): void {
@@ -412,6 +439,7 @@ class MockOffice {
     this.timer = undefined
     for (const timer of this.timers) window.clearTimeout(timer)
     this.timers.clear()
+    this.media.connection('closed')
     this.left.emit(code)
   }
 }
@@ -419,10 +447,11 @@ class MockOffice {
 // The mock office for one own role (the first call picks it): the room join and the HTTP side.
 export function mockOffice(role: OrgRole): { join: JoinOffice; api: OfficeApi } {
   const chat = mockChatServer(role)
+  const media = new MockMedia()
   return {
     join: async () => {
       const response = await fetch(MAP_URL)
-      return new MockOffice(parseOfficeMap(await response.json()), chat).handle()
+      return new MockOffice(parseOfficeMap(await response.json()), chat, media).handle()
     },
     api: chat.api(),
   }

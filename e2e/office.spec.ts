@@ -3,6 +3,7 @@ import { MOVE_CHECK_BODY } from '../packages/shared/src/movement.ts'
 import { CLIENT_ORIGIN } from './env.ts'
 import {
   arrive,
+  closePages,
   enterName,
   inOffice,
   localPosition,
@@ -29,6 +30,8 @@ const bob = { email: `bob-${run}@example.com`, name: 'Bob' }
 const cleo = { email: `cleo-${run}@example.com`, name: 'Cleo' }
 // Set by the first test, read by the second.
 let annOffice: { id: string; url: string } | undefined
+
+test.afterAll(closePages)
 
 test('two members see each other walk, sit and bump into a wall', async ({ browser }, testInfo) => {
   test.setTimeout(180_000)
@@ -124,7 +127,7 @@ test('two members see each other walk, sit and bump into a wall', async ({ brows
   // so from here on Ann uses the autopilot where she has to hit a doorway.
   await arrive(a, { x: 368, y: 356 })
   await arrive(a, { x: 368, y: 508 })
-  await expect(toast(a, 'Entered Meeting room (group call later)')).toBeVisible()
+  await expect(toast(a, 'Entered Meeting room')).toBeVisible()
   await expect.poll(async () => (await annSeenByBob())?.zoneId).toBe('meeting-room')
   await screenshot(a, 'ann-meeting-room', testInfo)
   await screenshot(b, 'bob-sees-ann-in-meeting-room', testInfo)

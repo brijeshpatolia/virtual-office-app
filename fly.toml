@@ -1,0 +1,45 @@
+# Fly.io settings of the office server. No app name here: pass it with --app (the Deploy workflow does).
+# Secrets and the public address (CLIENT_ORIGIN) are Fly secrets, see docs/deploy.md.
+
+# The region near your team, and near the database.
+primary_region = "fra"
+
+# The server says goodbye to the rooms first; it needs at most 20 s (SHUTDOWN_TIMEOUT_MS in apps/server/src/index.ts).
+kill_signal = "SIGTERM"
+kill_timeout = 30
+
+[deploy]
+  # The offices live in the memory of ONE machine. rolling replaces it; canary and bluegreen would run two at once.
+  # Always deploy with --ha=false, and never scale above one machine.
+  strategy = "rolling"
+
+[env]
+  # Fly's proxy overwrites this header, so a visitor cannot fake it. The sign-in rate limits use it.
+  CLIENT_IP_HEADER = "fly-client-ip"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Stopping an idle machine would close open offices.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    # One browser tab holds one connection.
+    type = "connections"
+    soft_limit = 800
+    hard_limit = 1000
+
+  # This check does not touch the database, so the database can sleep at night. /api/health checks both.
+  [[http_service.checks]]
+    method = "GET"
+    path = "/__healthcheck"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "30s"
+
+[[vm]]
+  # The server uses about 210 MB when it is empty. If the memory gets full, use "1gb".
+  size = "shared-cpu-1x"
+  memory = "512mb"

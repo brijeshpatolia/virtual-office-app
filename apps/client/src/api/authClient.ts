@@ -41,6 +41,7 @@ const AUTH_ERROR_TEXT: Record<string, string> = {
 
 export function authErrorText(error: unknown): string | null {
   if (!(error instanceof AuthError)) return null
+  if (error.code === 'CODE_MAIL_LIMIT') return 'Too many codes. Try again in an hour.'
   if (error.status === 429) return 'Too many requests. Wait a minute and try again.'
   const code = error.code ?? ''
   return Object.hasOwn(AUTH_ERROR_TEXT, code) ? (AUTH_ERROR_TEXT[code] ?? null) : null

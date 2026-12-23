@@ -14,6 +14,15 @@ import type {
 } from './chat.ts'
 import { OrgRoleSchema } from './http.ts'
 import type {
+  MediaAudience,
+  MediaJoinRejectReason,
+  MediaJoinRequest,
+  MediaJoinResponse,
+  MediaPermApplied,
+  MediaRoom,
+  MediaState,
+} from './media.ts'
+import type {
   AdminKickRequest,
   AdminKickResponse,
   AdminMuteRequest,
@@ -87,7 +96,7 @@ export type StandResponse = z.infer<typeof StandResponseSchema>
 export const RoleChangedSchema = z.object({ role: OrgRoleSchema })
 export type RoleChanged = z.infer<typeof RoleChangedSchema>
 
-// Chat, status, waves, blocks and moderation: schemas in chat.ts and presence.ts.
+// Chat, status, waves, blocks and moderation: schemas in chat.ts and presence.ts. Media (P3): media.ts.
 export const MSG = {
   move: 'move',
   moveReject: 'move:reject',
@@ -107,6 +116,11 @@ export const MSG = {
   adminMute: 'admin:mute',
   adminKick: 'admin:kick',
   roleChanged: 'role:changed',
+  mediaJoin: 'media:join',
+  mediaRoom: 'media:room',
+  mediaAudience: 'media:audience',
+  mediaPermApplied: 'media:perm_applied',
+  mediaState: 'media:state',
 } as const
 
 export interface ClientMessages {
@@ -114,6 +128,8 @@ export interface ClientMessages {
   [MSG.activity]: PresenceActivity
   [MSG.chatRead]: ChatRead
   [MSG.wave]: Wave
+  [MSG.mediaPermApplied]: MediaPermApplied
+  [MSG.mediaState]: MediaState
 }
 
 export interface ServerMessages {
@@ -123,6 +139,8 @@ export interface ServerMessages {
   [MSG.chatMuted]: ChatMuted
   [MSG.waveReceived]: WaveReceived
   [MSG.roleChanged]: RoleChanged
+  [MSG.mediaRoom]: MediaRoom
+  [MSG.mediaAudience]: MediaAudience
 }
 
 export interface RoomRequests {
@@ -134,6 +152,7 @@ export interface RoomRequests {
   [MSG.blockSet]: { request: BlockSetRequest; response: BlockSetResponse; reject: BlockRejectReason }
   [MSG.adminMute]: { request: AdminMuteRequest; response: AdminMuteResponse; reject: AdminRejectReason }
   [MSG.adminKick]: { request: AdminKickRequest; response: AdminKickResponse; reject: AdminRejectReason }
+  [MSG.mediaJoin]: { request: MediaJoinRequest; response: MediaJoinResponse; reject: MediaJoinRejectReason }
 }
 
 // @colyseus/sdk rejects room.request() with an Error named 'rejected' whose `reason` is the ctx.reject() value.

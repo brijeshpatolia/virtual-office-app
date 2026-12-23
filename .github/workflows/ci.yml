@@ -38,7 +38,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - run: npm run build --workspace @vo/client
       - run: npm run e2e
+        env:
+          VO_E2E_BUILT: '1'
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -47,3 +50,83 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 14
+
+  # Real audio and video: a LiveKit server in dev mode (ws://localhost:7880, devkey / secret, the office server's
+  # development defaults) and Chromium with a fake camera and microphone.
+  e2e-media:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Start LiveKit
+        run: docker run -d --name livekit --network host livekit/livekit-server:v1.13.11 --dev --bind 0.0.0.0
+      - name: Wait for LiveKit
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -s -o /dev/null http://localhost:7880/; then exit 0; fi
+            sleep 1
+          done
+          docker logs livekit
+          exit 1
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: npx playwright test e2e/media.spec.ts
+        env:
+          LIVEKIT_E2E: '1'
+          VO_E2E_BUILT: '1'
+      - if: failure()
+        run: docker logs livekit
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-media
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+
+  # The production image against a real Postgres: it starts, serves the client, refuses strangers, stops cleanly, and
+  # starts again on the same database.
+  image:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          # A throwaway database that only this job reaches: no password.
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: office
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      ORIGIN: https://office.example.com
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build --tag virtual-office .
+      # No real secrets: the check sends no mail.
+      - run: >-
+          docker run --detach --name office --network host
+          --env CLIENT_ORIGIN=$ORIGIN
+          --env BETTER_AUTH_SECRET=ci-only-value-that-protects-nothing
+          --env DATABASE_URL=postgres://postgres@127.0.0.1:5432/office
+          --env RESEND_API_KEY=not-a-key
+          --env "EMAIL_FROM=Virtual Office <office@example.com>"
+          --env CLIENT_IP_HEADER=fly-client-ip
+          virtual-office
+      - run: scripts/check-production.sh http://127.0.0.1:8080 $ORIGIN
+      - name: Stop cleanly and start again
+        run: |
+          docker stop -t 30 office
+          test "$(docker inspect --format '{{.State.ExitCode}}' office)" = 0
+          docker start office
+          scripts/check-production.sh http://127.0.0.1:8080 $ORIGIN
+      - if: always()
+        run: docker logs office

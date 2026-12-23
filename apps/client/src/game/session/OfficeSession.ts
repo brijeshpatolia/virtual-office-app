@@ -15,6 +15,8 @@ export interface OfficeSessionDeps {
   obstacles: Phaser.Physics.Arcade.StaticGroup
   keys: MovementKeys
   follow(sprite: Phaser.GameObjects.Sprite | null): void
+  // User ids of the people who speak now.
+  speaking: ReadonlySet<string>
 }
 
 // What tests and the e2e step read from the page (window.__voOffice).
@@ -34,7 +36,7 @@ export interface OfficeDebugSnapshot {
     y: number
     seatId: string
     zoneId: string
-    rendered: { x: number; y: number; dir: string; pose: string } | null
+    rendered: { x: number; y: number; dir: string; pose: string; speaking: boolean } | null
   }>
   // seatId -> occupant userId ('' = free).
   seats: Record<string, string>
@@ -52,7 +54,7 @@ export interface OfficeDebugHandle {
 // Created by OfficeScene.attach(link), destroyed by detach() or when the scene ends.
 export class OfficeSession {
   private readonly deps: OfficeSessionDeps
-  private readonly remotes = new Map<string, { avatar: RemoteAvatar; unsubscribe: Unsubscribe }>()
+  private readonly remotes = new Map<string, { avatar: RemoteAvatar; userId: string; unsubscribe: Unsubscribe }>()
   private readonly subscriptions: Unsubscribe[] = []
   private readonly activity: ActivityReporter
   private local: LocalPlayer | null = null
@@ -60,9 +62,11 @@ export class OfficeSession {
   private rejects = 0
   private lastReject: MoveReject | null = null
   private reconnecting = false
+  private speaking: ReadonlySet<string>
 
   constructor(deps: OfficeSessionDeps) {
     this.deps = deps
+    this.speaking = deps.speaking
     const { link, scene } = deps
     this.activity = new ActivityReporter((activity) => link.sendActivity(activity), () => performance.now())
     this.subscriptions.push(
@@ -102,6 +106,14 @@ export class OfficeSession {
     }
     const own = this.deps.link.state.players.get(this.deps.link.sessionId)
     if (own) this.local?.resume(own)
+  }
+
+  setSpeaking(speaking: ReadonlySet<string>): void {
+    this.speaking = speaking
+    for (const { avatar, userId } of this.remotes.values()) avatar.setSpeaking(speaking.has(userId))
+    const { link } = this.deps
+    const own = link.state.players.get(link.sessionId)
+    if (own) this.local?.view.setSpeaking(speaking.has(own.userId))
   }
 
   snapshot(): OfficeDebugSnapshot {
@@ -174,7 +186,8 @@ export class OfficeSession {
     if (this.remotes.has(sessionId)) return
     const avatar = new RemoteAvatar(scene, player, performance.now())
     const unsubscribe = link.onPlayerChange(player, () => avatar.onServerChange(performance.now()))
-    this.remotes.set(sessionId, { avatar, unsubscribe })
+    avatar.setSpeaking(this.speaking.has(player.userId))
+    this.remotes.set(sessionId, { avatar, userId: player.userId, unsubscribe })
   }
 
   private remove(sessionId: string): void {
@@ -188,7 +201,7 @@ export class OfficeSession {
   private onLocalChange(local: LocalPlayer, player: PlayerState): void {
     if (this.local !== local) return
     local.applyServerState(player)
-    const toast = zoneToastText(this.deps.map, this.localZoneId, player.zoneId)
+    const toast = zoneToastText(this.localZoneId, player.zoneId)
     this.localZoneId = player.zoneId
     if (toast) EventBus.emit('toast', toast)
   }

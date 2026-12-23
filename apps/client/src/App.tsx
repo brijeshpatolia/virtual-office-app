@@ -5,6 +5,7 @@ import { HomePage } from './pages/HomePage.tsx'
 import { InvitePage } from './pages/InvitePage.tsx'
 import { LoginPage } from './pages/LoginPage.tsx'
 import { OnboardingPage } from './pages/OnboardingPage.tsx'
+import { PrivacyPage } from './pages/PrivacyPage.tsx'
 import { Link, useRoute } from './router/navigation.tsx'
 
 // The office (Phaser, Colyseus) loads on demand, so the sign-in pages stay small.
@@ -23,6 +24,8 @@ export function App() {
       return <LoginPage next={route.next} />
     case 'onboarding':
       return <OnboardingPage />
+    case 'privacy':
+      return <PrivacyPage />
     case 'office':
       // A new key per office, so switching offices starts from a fresh page.
       return loading(<OfficePage key={route.officeId} officeId={route.officeId} />)

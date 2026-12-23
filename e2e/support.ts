@@ -1,10 +1,10 @@
 import { Client, type Room } from '@colyseus/sdk'
-import { expect, request, type APIRequestContext, type APIResponse, type Browser, type Page, type TestInfo } from '@playwright/test'
+import { expect, request, type APIRequestContext, type APIResponse, type Browser, type BrowserContext, type BrowserContextOptions, type Page, type TestInfo } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { API, ChatSendResponseSchema, MSG, ROOM_NAME, type ChatMessage } from '../packages/shared/src/protocol/index.ts'
-import { CLIENT_ORIGIN, e2eDataDir, SERVER_PORT } from './env.ts'
+import { BUILT_DATA_DIR, CLIENT_ORIGIN, e2eDataDir, SERVER_PORT } from './env.ts'
 
 // window.__voOffice of the office page (apps/client/src/game/session/OfficeSession.ts).
 export interface OfficeSnapshot {
@@ -39,9 +39,38 @@ export interface Point {
   y: number
 }
 
-export async function newPage(browser: Browser): Promise<Page> {
-  const context = await browser.newContext()
+const openContexts = new Set<BrowserContext>()
+
+export async function newPage(browser: Browser, options?: BrowserContextOptions): Promise<Page> {
+  const context = await browser.newContext(options)
+  openContexts.add(context)
   return context.newPage()
+}
+
+// For test.afterAll in every spec that uses newPage. The specs share one browser, and an office page left open keeps
+// drawing in software: it makes the pages of the next spec slow.
+export async function closePages(): Promise<void> {
+  await Promise.all([...openContexts].map((context) => context.close()))
+  openContexts.clear()
+}
+
+// Collects what the content security policy of the built client blocks, and page errors. Call it before the first goto.
+export async function watchPolicy(page: Page): Promise<string[]> {
+  const problems: string[] = []
+  // The event names every violation, also the ones that a library catches.
+  await page.exposeFunction('reportViolation', (text: string) => problems.push(text))
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (event) => {
+      const report = (window as unknown as { reportViolation(text: string): void }).reportViolation
+      report(`${event.violatedDirective} blocked ${event.blockedURI} at ${event.sourceFile}:${event.lineNumber}`)
+    })
+  })
+  page.on('pageerror', (error) => problems.push(`page error: ${error.message}`))
+  page.on('console', (message) => {
+    // Chromium reports every blocked script, style and connection there.
+    if (/content security policy|permissions policy/i.test(message.text())) problems.push(message.text())
+  })
+  return problems
 }
 
 // PNGs in E2E_SCREENSHOT_DIR when set, else in the test's output folder; always attached to the report.
@@ -68,24 +97,28 @@ export async function arrive(page: Page, target: Point): Promise<void> {
   expect(near(at.x, target.x) && near(at.y, target.y), message).toBe(true)
 }
 
-// The newest sign-in code mailed to `email`, from the dev mailer's log ({to, subject, text, at} per line).
-async function latestCode(email: string): Promise<string | undefined> {
-  const log = await readFile(join(e2eDataDir(), 'dev-mail.log'), 'utf8').catch(() => '')
-  const mails = log
-    .split('\n')
-    .filter((line) => line !== '')
-    .map((line) => JSON.parse(line) as { to: string; text: string })
-  return mails
-    .filter((mail) => mail.to === email)
-    .at(-1)
-    ?.text.match(/code is (\d{6})/)?.[1]
+// The first group of `pattern` in the newest matching mail to `email`, from the dev mailers' logs ({to, subject, text,
+// at} per line).
+export async function fromMail(email: string, pattern: RegExp): Promise<string> {
+  let found: string | undefined
+  const look = async (): Promise<string | undefined> => {
+    const paths = [join(e2eDataDir(), 'dev-mail.log'), join(e2eDataDir(), BUILT_DATA_DIR, 'dev-mail.log')]
+    const logs = await Promise.all(paths.map((path) => readFile(path, 'utf8').catch(() => '')))
+    found = logs
+      .flatMap((log) => log.split('\n'))
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { to: string; text: string })
+      .filter((mail) => mail.to === email)
+      .map((mail) => mail.text.match(pattern)?.[1])
+      .filter((match) => match !== undefined)
+      .at(-1)
+    return found
+  }
+  await expect.poll(look, { message: `a mail to ${email} with ${String(pattern)}` }).toBeTruthy()
+  return found ?? ''
 }
 
-async function codeFor(email: string): Promise<string> {
-  let code: string | undefined
-  await expect.poll(async () => (code = await latestCode(email)), { message: `sign-in code for ${email}` }).toBeTruthy()
-  return code ?? ''
-}
+const codeFor = (email: string): Promise<string> => fromMail(email, /code is (\d{6})/)
 
 // On the login page: email -> code from the dev mail log -> signed in. New users then get the name prompt.
 export async function signInWithCode(page: Page, email: string): Promise<void> {

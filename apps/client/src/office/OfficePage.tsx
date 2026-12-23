@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MeResponse, OfficeResponse } from '@vo/shared'
-import { createInviteLink, fetchOffice, listInviteLinks, revokeInviteLink } from '../api/endpoints.ts'
+import { createInviteLink, fetchOffice, fetchServerConfig, listInviteLinks, revokeInviteLink } from '../api/endpoints.ts'
 import { isApiError } from '../api/http.ts'
 import { useResource } from '../hooks/useResource.ts'
+import type { LoadLiveKit } from '../media/useMediaCall.ts'
 import { joinColyseusOffice } from '../net/colyseusLink.ts'
 import type { OfficeLink } from '../net/officeLink.ts'
 import { ErrorMessage, Message, SignedIn, signOut } from '../pages/common.tsx'
@@ -13,6 +14,9 @@ import { OfficeView } from './OfficeView.tsx'
 
 // Links made in the header: 3 days and 10 people at most (the API allows up to 30 days and 1000 uses).
 export const HEADER_INVITE_LINK = { expiresInHours: 72, maxUses: 10 } as const
+
+// livekit-client is a chunk of its own: people without audio and video never download it.
+const loadLiveKit: LoadLiveKit = async () => (await import('../media/lk.ts')).livekit
 
 // /office/:officeId for members of the office's company.
 export function OfficePage({ officeId }: { officeId: string }) {
@@ -35,6 +39,8 @@ function ConnectedOffice({ details, me }: { details: OfficeResponse; me: MeRespo
   const { office } = details
   const getToken = useAccessToken(office.id)
   const [connection, reconnect] = useOfficeConnection(office.id, getToken, joinColyseusOffice)
+  const config = useResource(fetchServerConfig, 'config')
+  const hasMedia = config.status === 'ready' && config.data.media
   const role = useCurrentRole(office.id, details.role, connection.kind === 'connected' ? connection.link : null)
   const invites = useMemo<InviteActions | null>(
     () =>
@@ -72,6 +78,7 @@ function ConnectedOffice({ details, me }: { details: OfficeResponse; me: MeRespo
       onSignOut={leaveAndSignOut}
       connection={connection}
       onReconnect={reconnect}
+      loadLiveKit={hasMedia ? loadLiveKit : null}
     />
   )
 }

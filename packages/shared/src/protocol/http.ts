@@ -20,6 +20,8 @@ export const API = {
   // the realtime token comes from rtToken.
   auth: '/api/auth',
   config: '/api/config',
+  // For an uptime monitor: 200 {ok: true} while the server and its database answer, else 503.
+  health: '/api/health',
   me: '/api/me',
   companies: '/api/companies',
   office: (officeId: string) => `/api/offices/${encodeURIComponent(officeId)}`,
@@ -39,6 +41,8 @@ export const API = {
   chatUnread: (officeId: string) => `/api/offices/${encodeURIComponent(officeId)}/chat/unread`,
   members: (officeId: string) => `/api/offices/${encodeURIComponent(officeId)}/members`,
   prefs: (orgId: string) => `/api/me/prefs?orgId=${encodeURIComponent(orgId)}`,
+  // LiveKit webhooks (POST, signed with the webhook key; raw body). Not for browsers: no session, no Origin check.
+  livekitWebhook: '/api/livekit/webhook',
 } as const
 
 // Client pages that the server links to (invite links, invitation emails).
@@ -47,6 +51,7 @@ export const CLIENT_ROUTES = {
   onboarding: '/onboarding',
   office: (officeId: string) => `/office/${encodeURIComponent(officeId)}`,
   invite: (token: string) => `/invite/${encodeURIComponent(token)}`,
+  privacy: '/privacy',
   acceptInvitation: (invitationId: string) => `/accept-invitation/${encodeURIComponent(invitationId)}`,
 } as const
 
@@ -90,8 +95,9 @@ export const UserSummarySchema = z.object({
 export const OrgSummarySchema = z.object({ id: z.string(), name: z.string(), slug: z.string(), role: OrgRoleSchema })
 export const OfficeSummarySchema = z.object({ id: z.string(), orgId: z.string(), name: z.string() })
 
-// GET /api/config (public): the sign-in options of this server. google: Google sign-in is configured.
-export const ClientConfigResponseSchema = z.object({ google: z.boolean() })
+// GET /api/config (public): what this server offers. google: Google sign-in is configured. media: audio and video
+// (LiveKit) are configured; without it the client shows no media controls. contactEmail: for the privacy page.
+export const ClientConfigResponseSchema = z.object({ google: z.boolean(), media: z.boolean(), contactEmail: z.string().nullable() })
 export type ClientConfigResponse = z.infer<typeof ClientConfigResponseSchema>
 
 // GET /api/me (signed in): the user, the companies they belong to and the offices of those companies.
