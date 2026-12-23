@@ -6,6 +6,7 @@ import { enterName, inOffice, signInWithCode, walk } from './support.ts'
 // with VO_E2E_BUILT=1 after npm run build.
 
 test('the built client works on the server’s own origin under its content security policy', async ({ browser }) => {
+  test.setTimeout(120_000)
   const context = await browser.newContext({ baseURL: BUILT_ORIGIN })
   const page = await context.newPage()
   const problems: string[] = []

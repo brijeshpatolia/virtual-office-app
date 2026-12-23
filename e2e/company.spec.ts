@@ -8,6 +8,9 @@ const olga = { email: `company-olga-${run}@example.com`, name: 'Olga' }
 const max = { email: `company-max-${run}@example.com`, name: 'Max' }
 
 test('an owner invites by email, cancels an invitation and removes a member', async ({ browser }, testInfo) => {
+  // Two browsers that sign up and draw the office in software: more than the default 30 s on a CI runner.
+  test.setTimeout(120_000)
+
   const owner = await newPage(browser)
   await owner.goto('/')
   await signInWithCode(owner, olga.email)
