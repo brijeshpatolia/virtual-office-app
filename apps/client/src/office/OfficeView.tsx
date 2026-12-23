@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { ChatBar } from '../chat/ChatBar.tsx'
 import { PhaserGame } from '../game/PhaserGame.tsx'
 import type { OfficeScene } from '../game/scenes/OfficeScene.ts'
+import { MediaLayer } from '../media/ui/MediaLayer.tsx'
+import { STRIP_TILE, STRIP_TILE_NARROW } from '../media/ui/mediaStyles.ts'
+import { NARROW_QUERY, useMediaCall, type LoadLiveKit } from '../media/useMediaCall.ts'
 import { Redirect } from '../pages/common.tsx'
 import { PeoplePanel } from '../presence/PeoplePanel.tsx'
 import { ProfileCard } from '../presence/ProfileCard.tsx'
@@ -23,6 +26,8 @@ const stageStyle: CSSProperties = { position: 'relative', flex: '1 1 auto', minH
 const bannerStyle: CSSProperties = {
   ...pillStyle,
   position: 'absolute',
+  // Over the video strip.
+  zIndex: 7,
   top: 12,
   right: 12,
   fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif',
@@ -45,17 +50,22 @@ export interface OfficeViewProps extends OfficeHeaderProps {
   api: OfficeApi
   connection: ConnectionState
   onReconnect: () => void
+  // null: this server has no audio and video, so the office shows nothing about it.
+  loadLiveKit: LoadLiveKit | null
 }
 
 // The office page: header, the map with the avatars, the HUD, the chat bar under the map and the connection state.
-export function OfficeView({ connection, onReconnect, self, api, ...header }: OfficeViewProps) {
+export function OfficeView({ connection, onReconnect, self, api, loadLiveKit, ...header }: OfficeViewProps) {
   const [scene, setScene] = useState<OfficeScene | null>(null)
   const [peopleOpen, setPeopleOpen] = useState(false)
   const peopleButton = useRef<HTMLButtonElement>(null)
-  const narrow = useMediaQuery('(max-width: 640px)')
+  const narrow = useMediaQuery(NARROW_QUERY)
   const link = connection.kind === 'connected' ? connection.link : null
   const reconnecting = connection.kind === 'connected' && connection.reconnecting
   const social = useOfficeSocial(api, self, link)
+  const media = useMediaCall(loadLiveKit, link, self.userId, scene)
+  const inCall = media !== null && media.call.phase !== 'idle'
+  const stripHeight = (narrow ? STRIP_TILE_NARROW : STRIP_TILE).height
 
   useEffect(() => {
     if (!scene || !link) return
@@ -95,7 +105,8 @@ export function OfficeView({ connection, onReconnect, self, api, ...header }: Of
         <OfficeHeader {...header} presence={presence} />
         <div style={stageStyle}>
           <PhaserGame onReady={setScene} />
-          <Hud />
+          <Hud toastTop={inCall ? stripHeight + 24 : undefined} />
+          {media && connection.kind === 'connected' && <MediaLayer {...media} narrow={narrow} />}
           <ProfileCard />
           <ConnectionBanner state={connection} />
         </div>

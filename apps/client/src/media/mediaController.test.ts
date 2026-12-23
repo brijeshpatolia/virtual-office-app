@@ -34,6 +34,7 @@ function setup(options: { prefs?: MediaPrefs; maxVideos?: number } = {}) {
     prefs: options.prefs ?? DEFAULT_MEDIA_PREFS,
     maxVideos: () => options.maxVideos ?? 8,
   })
+  controller.start()
   controller.setWalls(WALLS)
   office.place('me', 100, 100)
   const room = (index: number): FakeLkRoom => {
@@ -328,6 +329,21 @@ describe('fail closed', () => {
     office.audience(2, ['ann'])
     expect(allowedIds(room(0))).toEqual(['ann'])
     expect(mic).toMatchObject({ desired: true, volume: 1 })
+  })
+
+  it('takes the current list again after a reconnect, also with the seq it already had', async () => {
+    const { office, room, join, answer } = setup()
+    await join()
+    office.audience(4, ['ann'])
+    office.connection('down')
+    office.connection('up')
+    await settle()
+    await answer(2)
+    office.audience(4, ['ann'])
+    expect(allowedIds(room(0))).toEqual(['ann'])
+    expect(office.acks).toEqual([4, 4])
+    office.audience(4, ['ann', 'eve'])
+    expect(allowedIds(room(0))).toEqual(['ann'])
   })
 
   it('does not acknowledge while the office connection is down', async () => {

@@ -127,7 +127,7 @@ test('two members see each other walk, sit and bump into a wall', async ({ brows
   // so from here on Ann uses the autopilot where she has to hit a doorway.
   await arrive(a, { x: 368, y: 356 })
   await arrive(a, { x: 368, y: 508 })
-  await expect(toast(a, 'Entered Meeting room (group call later)')).toBeVisible()
+  await expect(toast(a, 'Entered Meeting room')).toBeVisible()
   await expect.poll(async () => (await annSeenByBob())?.zoneId).toBe('meeting-room')
   await screenshot(a, 'ann-meeting-room', testInfo)
   await screenshot(b, 'bob-sees-ann-in-meeting-room', testInfo)

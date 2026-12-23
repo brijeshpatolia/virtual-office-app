@@ -6,7 +6,7 @@ import { DEVICE_OFF, LocalMedia, MEDIA_SOURCES } from './localMedia.ts'
 import type { LkFactory, LkMediaSource } from './lk.ts'
 import type { MediaPrefs } from './mediaPrefs.ts'
 import { NO_MEDIA, sameValue, type MediaNotice, type MediaPeer, type MediaSnapshot } from './mediaState.ts'
-import { People } from './people.ts'
+import { People, type NearbyPerson } from './people.ts'
 import { RoomSwitcher } from './roomSwitcher.ts'
 import { Subscriber } from './subscriber.ts'
 import { planSubscriptions, type Feet, type PersonPlan } from './subscriptionPlan.ts'
@@ -40,11 +40,11 @@ export class MediaController {
   readonly #options: MediaOptions
   readonly #link: OfficeLink
   readonly #audiences = new AudienceBook()
-  readonly #people: People
+  #people: People | null = null
   readonly #throttle: Throttle
   readonly #weak = new WeakConnection(() => this.#pauseVideo())
   readonly #listeners = new Set<() => void>()
-  readonly #stops: Unsubscribe[]
+  #stops: Unsubscribe[] = []
   #roomStops: Unsubscribe[] = []
   #prefs: MediaPrefs
   #wall: Grid | null = null
@@ -61,7 +61,7 @@ export class MediaController {
   #audioOnly = false
   #cameraBeforePause = false
   #online = true
-  #closed = false
+  #closed = true
   // Counts the calls: an answer for an earlier one is dropped.
   #visit = 0
   #rejoins = 0
@@ -77,15 +77,22 @@ export class MediaController {
     this.#link = options.link
     this.#prefs = options.prefs
     this.#throttle = new Throttle(() => this.#update(), 1000 / SUBSCRIBER_RATE_HZ)
-    this.#people = new People(options.link, () => {
+  }
+
+  // Listens to the office from now on; returns close. Before the first join, because a push can come before the
+  // answer to media:join.
+  start(): () => void {
+    const { link } = this.#options
+    this.#closed = false
+    this.#people = new People(link, () => {
       if (this.#phase !== 'idle') this.#throttle.request()
     })
-    // From the start: a push can come before the answer to media:join.
     this.#stops = [
-      options.link.onMediaAudience((audience) => this.#onAudience(audience)),
-      options.link.onMediaRoom((grant) => this.#onGrant(grant)),
-      options.link.onLinkState((state) => this.#onLinkState(state)),
+      link.onMediaAudience((audience) => this.#onAudience(audience)),
+      link.onMediaRoom((grant) => this.#onGrant(grant)),
+      link.onLinkState((state) => this.#onLinkState(state)),
     ]
+    return () => this.close()
   }
 
   readonly getSnapshot = (): MediaSnapshot => this.#snapshot
@@ -196,7 +203,7 @@ export class MediaController {
     this.#end(null)
     this.#closed = true
     this.#throttle.cancel()
-    this.#people.stop()
+    this.#people?.stop()
     for (const stop of this.#stops.splice(0)) stop()
   }
 
@@ -432,8 +439,8 @@ export class MediaController {
     if (room !== null && room.ready && subscriber !== null) {
       this.#plan = planSubscriptions({
         mode: room.grant.zoneId === null ? 'proximity' : 'room',
-        self: this.#people.self(),
-        people: this.#people.others(),
+        self: this.#people?.self() ?? null,
+        people: this.#people?.others() ?? new Map(),
         audience: this.#listening(room),
         cameras: subscriber.cameras(),
         subscribed: subscriber.subscribed(),
@@ -484,7 +491,7 @@ export class MediaController {
   }
 
   #peers(listeners: readonly string[]): MediaPeer[] {
-    const people = this.#people.others()
+    const people = this.#people?.others() ?? new Map<string, NearbyPerson>()
     return listeners.flatMap((userId) => {
       const person = people.get(userId)
       if (person === undefined || this.#plan.get(userId)?.near !== true) return []

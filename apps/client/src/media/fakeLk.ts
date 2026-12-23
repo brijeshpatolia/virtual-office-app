@@ -265,11 +265,15 @@ export class FakeLkRoom implements LkRoom {
   // A remote participant joins with these tracks (published, not yet subscribed or allowed).
   addRemote(identity: string, sources: readonly LkSource[] = ['microphone', 'camera']): FakeRemoteTrack[] {
     const changed = (track: FakeRemoteTrack, subscribed: boolean) => this.emit(subscribed ? 'trackSubscribed' : 'trackUnsubscribed', track)
-    const tracks = sources.map((source) => new FakeRemoteTrack(identity, source, `TR_${identity}_${source}`, changed))
+    const tracks = sources.map((source) => this.makeRemote(identity, source, changed))
     this.remotes.set(identity, tracks)
     this.emit('participantJoined', identity)
     for (const track of tracks) this.emit('trackPublished', track)
     return tracks
+  }
+
+  protected makeRemote(identity: string, source: LkSource, changed: (track: FakeRemoteTrack, subscribed: boolean) => void): FakeRemoteTrack {
+    return new FakeRemoteTrack(identity, source, `TR_${identity}_${source}`, changed)
   }
 
   removeRemote(identity: string): void {

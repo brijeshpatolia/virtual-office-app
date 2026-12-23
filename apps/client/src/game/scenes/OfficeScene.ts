@@ -30,6 +30,7 @@ export class OfficeScene extends Phaser.Scene {
   private mapSize: Size = { width: 0, height: 0 }
   private keys!: MovementKeys
   private session: OfficeSession | null = null
+  private speaking: ReadonlySet<string> = new Set()
   private followed: Phaser.GameObjects.Sprite | null = null
 
   constructor() {
@@ -103,11 +104,18 @@ export class OfficeScene extends Phaser.Scene {
       obstacles: this.obstacles,
       keys: this.keys,
       follow: (sprite) => this.follow(sprite),
+      speaking: this.speaking,
     })
   }
 
   setReconnecting(reconnecting: boolean) {
     this.session?.setReconnecting(reconnecting)
+  }
+
+  // Rings around the avatars of these people (user ids).
+  setSpeaking(userIds: Iterable<string>) {
+    this.speaking = new Set(userIds)
+    this.session?.setSpeaking(this.speaking)
   }
 
   // Back to the empty map (left the room, connection lost).

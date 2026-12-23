@@ -145,7 +145,7 @@ That fails on syntax Node cannot strip and on imports Node cannot resolve, which
 │   │   │       ├── obstacles.ts      Static Arcade bodies from the Collision layer
 │   │   │       ├── zoneHover.ts      Zone under the mouse, sent to the HUD
 │   │   │       ├── seats.ts          Nearest free seat and the seat hints
-│   │   │       ├── zoneToast.ts      'Entered Meeting room (group call later)'
+│   │   │       ├── zoneToast.ts      'Entered Meeting room'
 │   │   │       ├── avatar/           Placeholder avatars drawn by code (one module, to swap for real art)
 │   │   │       ├── player/           Own avatar: input, local physics, moves sent to the server
 │   │   │       ├── remote/           Other avatars, smoothed with a 200 ms buffer (two patches)
