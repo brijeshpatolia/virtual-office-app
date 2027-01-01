@@ -20,13 +20,46 @@ Prices are from December 2026. Look at the price pages again before you pay.
 
 | Service | What it does | Price |
 | --- | --- | --- |
-| A domain | The address, for example `office.yourcompany.com` | About $10 per year |
+| A domain | The address, for example `office.yourcompany.com`. You can start without one: see [the free way](#the-free-way) | About $10 per year |
 | [Fly.io](https://fly.io) | Runs the server | 512 MB in Frankfurt: about $4.30 per month. With a card, $5 of usage per month is free. Above $5 you pay the whole month |
 | [Neon](https://neon.com) | Database | Free: 1 GB and 100 compute hours per month (about 400 hours awake). The paid plan has no minimum price |
 | [Resend](https://resend.com) | Emails | Free: 100 emails per day, 3,000 per month |
 | [LiveKit Cloud](https://livekit.io) | Audio and video. You can add it later | Free: 5,000 participant minutes per month, then calls stop. Next plan: from $50 per month |
 
 Do not put a secret in the chat, in the code or in an issue. Secrets go only into Fly.io and GitHub, as the steps show.
+
+## The free way
+
+A small team can start for $0 per month. You need a credit card for Fly.io, but no domain.
+
+| Part | Free with | Limit |
+| --- | --- | --- |
+| Server | Fly.io, in your **personal** organization, with a card | $5 of usage per month. The price depends on the region. Above $5 you pay the whole month, so look at the usage page in the first weeks. Keep the 512 MB machine |
+| Address | `https://your-office.fly.dev` | Not your own name |
+| Database | Neon | 1 GB, and about 400 hours awake per month |
+| Sign-in | Google | Each person needs a Google account |
+| Audio and video | LiveKit Cloud (later) | 5,000 minutes per month: about 16 hours of meetings with 5 people |
+
+**Without a domain, Resend sends emails only to you** (the address of your Resend account). So your team signs in with Google and joins with an invite link.
+
+Do the steps below with these changes:
+
+1. **Step 3:** do not add a domain. Only create the API key.
+2. **Step 4:** use these values, and do not run `fly certs add`:
+
+   ```bash
+   CLIENT_ORIGIN=https://your-office.fly.dev
+   EMAIL_FROM=Virtual Office <onboarding@resend.dev>
+   ALERT_EMAIL=<the email address of your Resend account>
+   ```
+
+3. **[Google sign-in](#optional-google-sign-in)** is not optional. Its redirect address is `https://your-office.fly.dev/api/auth/callback/google`.
+4. **Step 6:** sign in with Google. To add a person, click **Copy invite link** in the office and send them the link. Do not use the email invitation in **People**: it does not arrive.
+5. **LiveKit:** the webhook address is `https://your-office.fly.dev/api/livekit/webhook`.
+
+Tell your team to click **Continue with Google**. If they ask for an email code, the page says that the code was sent, but no email arrives.
+
+When you buy a domain later, do steps 3 and 4 for it, and change `CLIENT_ORIGIN`, `EMAIL_FROM` and the addresses in Google and LiveKit. Everyone must sign in again, and you must make new invite links.
 
 ## Step 1. Before other people use it
 
@@ -82,7 +115,7 @@ Install the [`fly` command](https://fly.io/docs/flyctl/install/) and sign in wit
    fly certs add office.yourcompany.com --app your-office
    ```
 
-`CLIENT_ORIGIN` must be the exact address that people open. Sign-in works only there, not on `your-office.fly.dev`.
+`CLIENT_ORIGIN` must be the exact address that people open. Sign-in works only there. With your own domain it does not work on `your-office.fly.dev`.
 
 ## Step 5. Deploy button (GitHub)
 
@@ -110,7 +143,7 @@ Then run `fly scale show --app your-office`. It must show one machine. If it sho
 
 ## Optional: Google sign-in
 
-In the Google Cloud console, create an OAuth client of the type **Web application**.
+In the Google Cloud console, set up the consent screen with the audience **External**. Then create an OAuth client of the type **Web application**.
 Its redirect address is `https://office.yourcompany.com/api/auth/callback/google`.
 Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` with `fly secrets import`, as in step 4.
 

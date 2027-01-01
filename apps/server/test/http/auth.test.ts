@@ -117,6 +117,23 @@ describe('/api guards', () => {
     expect(await client.post('/api/companies', body, { origin: 'http://evil.example' })).toMatchObject({ status: 403, body: { error: 'forbidden' } })
   })
 
+  it('sends people to Google with the return address on the public origin', async () => {
+    const origin = 'https://your-office.fly.dev'
+    const withGoogle = await startTestApi({ CLIENT_ORIGIN: origin, GOOGLE_CLIENT_ID: 'id.apps.example', GOOGLE_CLIENT_SECRET: 'secret' })
+    try {
+      const body = { provider: 'google', callbackURL: `${origin}/invite/some-token` }
+      const answer = await withGoogle.client().post<{ url: string }>('/api/auth/sign-in/social', body)
+      expect(answer.status).toBe(200)
+      const google = new URL(answer.body.url)
+      expect(google.origin).toBe('https://accounts.google.com')
+      // docs/deploy.md names this address.
+      expect(google.searchParams.get('redirect_uri')).toBe(`${origin}/api/auth/callback/google`)
+      expect(google.searchParams.get('scope')?.split(' ').sort()).toEqual(['email', 'openid', 'profile'])
+    } finally {
+      await withGoogle.close()
+    }
+  })
+
   it('tells the client whether Google sign-in is configured', async () => {
     expect(await api.client().call('/api/config')).toMatchObject({ status: 200, body: { google: false, media: false, contactEmail: null } })
     const withGoogle = await startTestApi({ GOOGLE_CLIENT_ID: 'id.apps.example', GOOGLE_CLIENT_SECRET: 'secret' })
