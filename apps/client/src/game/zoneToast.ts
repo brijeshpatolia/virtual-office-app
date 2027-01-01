@@ -1,5 +1,3 @@
-import type { OfficeMap } from '@vo/shared'
-
 // 'meeting-room' -> 'Meeting room', 'pod-a' -> 'Pod A'.
 export function zoneLabel(zoneId: string): string {
   const words = zoneId.split(/[-_\s]+/).filter((word) => word !== '')
@@ -10,9 +8,7 @@ export function zoneLabel(zoneId: string): string {
 
 // The toast for a change of the local player's server zone; null when there is nothing to say
 // ('' = between zones, e.g. in a doorway).
-export function zoneToastText(map: Pick<OfficeMap, 'zones'>, previous: string, next: string): string | null {
+export function zoneToastText(previous: string, next: string): string | null {
   if (next === '' || next === previous) return null
-  const zone = map.zones.find((z) => z.id === next)
-  const label = `Entered ${zoneLabel(next)}`
-  return zone?.mediaMode === 'room' ? `${label} (group call later)` : label
+  return `Entered ${zoneLabel(next)}`
 }

@@ -9,6 +9,9 @@ import {
   ChatMessageSchema,
   ChatMutedSchema,
   ChatSendResponseSchema,
+  MediaAudienceSchema,
+  MediaJoinResponseSchema,
+  MediaRoomSchema,
   MoveRejectSchema,
   MSG,
   RoleChangedSchema,
@@ -73,6 +76,12 @@ function listen<T>(room: OfficeRoom, type: string, schema: Parser<T>, handler: (
   })
 }
 
+function sendIfOpen(room: OfficeRoom, type: string, payload: unknown): boolean {
+  if (!room.connection.isOpen) return false
+  room.send(type, payload)
+  return true
+}
+
 function wrapRoom(room: OfficeRoom): OfficeConnectionHandle {
   const callbacks = Callbacks.get(room)
   const link: OfficeLink = {
@@ -124,6 +133,20 @@ function wrapRoom(room: OfficeRoom): OfficeConnectionHandle {
       AdminKickResponseSchema.parse(await room.request(MSG.adminKick, { userId }))
     },
     onRoleChanged: (handler) => listen(room, MSG.roleChanged, RoleChangedSchema, handler),
+    joinMedia: async () => MediaJoinResponseSchema.parse(await room.request(MSG.mediaJoin, {})),
+    onMediaRoom: (handler) => listen(room, MSG.mediaRoom, MediaRoomSchema, handler),
+    onMediaAudience: (handler) => listen(room, MSG.mediaAudience, MediaAudienceSchema, handler),
+    // Never queued while the connection is down: what is true then may be wrong after the reconnect.
+    sendPermApplied: (seq) => sendIfOpen(room, MSG.mediaPermApplied, { seq }),
+    sendMediaState: (state) => sendIfOpen(room, MSG.mediaState, state),
+    onLinkState: (handler) => {
+      const stops = [
+        subscribe(room.onDrop, () => handler('down')),
+        subscribe(room.onReconnect, () => handler('up')),
+        subscribe(room.onLeave, () => handler('closed')),
+      ]
+      return () => stops.forEach((stop) => stop())
+    },
   }
   return {
     link,

@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, getTableColumns, gt, isNull, lt, or, sql } from 'drizzle-orm'
 import { chatRepository } from './chatRepository.ts'
+import { mediaRepository } from './mediaRepository.ts'
 import type { Db } from './index.ts'
 import { auditLog, inviteLinks, member, memberRemovals, offices, organization, presenceSessions, user } from './schema/index.ts'
 
@@ -43,6 +44,7 @@ export function forOrg(db: Db, orgId: string) {
   return {
     orgId,
     ...chatRepository(db, orgId),
+    ...mediaRepository(db, orgId),
 
     async createOffice(input: NewOffice): Promise<OfficeRow> {
       return one(await db.insert(offices).values({ ...input, orgId }).returning())
@@ -239,6 +241,18 @@ function usable(now: Date) {
     gt(inviteLinks.expiresAt, now),
     or(isNull(inviteLinks.maxUses), lt(inviteLinks.uses, inviteLinks.maxUses)),
   )
+}
+
+// Fails when the database does not answer.
+export async function pingDb(db: Db): Promise<void> {
+  await db.execute(sql`select 1`)
+}
+
+// Maintenance across all companies, for the start of the server: closes the sessions that a stopped server left open.
+// When they really ended is unknown; the start of the next server is the upper bound.
+export async function closeOpenPresence(db: Db, now = new Date()): Promise<number> {
+  const closed = await db.update(presenceSessions).set({ leftAt: now }).where(isNull(presenceSessions.leftAt)).returning({ id: presenceSessions.id })
+  return closed.length
 }
 
 export function isInviteLinkUsable(link: Pick<InviteLinkRow, 'revokedAt' | 'expiresAt' | 'maxUses' | 'uses'>, now = new Date()): boolean {

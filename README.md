@@ -3,7 +3,8 @@
 Virtual Office is a virtual office in the browser for remote teams.
 Each person has an avatar on a 2D map of the company's office. People walk around, sit at desks, see each other move
 and chat with everyone in the office. They set a status (Available, Busy, Do not disturb), and can block someone.
-Later phases add proximity video, a meeting-room call, screen share and a whiteboard.
+With a LiveKit server they also hear and see the people near them, and everyone in the meeting room is in one call.
+Later phases add screen share and a whiteboard.
 
 The client uses Phaser 4 for the map and React 19 for the pages and the HUD. Vite 8 builds the client.
 The office server runs Express 5 with Better Auth (accounts, companies, invitations) and Colyseus 0.18 (one realtime room per office) on one port.
@@ -51,6 +52,7 @@ You need no accounts, no database and no Docker for development.
 The data stays in `.data/` (PGlite in `.data/pglite`). Delete the folder to start again with an empty database.
 
 To try the office without the server, open http://localhost:8000/dev/office. It is a mock office with fake players, in development builds only.
+`?media=off`, `unavailable`, `unreachable`, `denied` or `missing` shows it without audio and video, or with that problem.
 
 ## Architecture (P2)
 
@@ -145,7 +147,7 @@ That fails on syntax Node cannot strip and on imports Node cannot resolve, which
 │   │   │       ├── obstacles.ts      Static Arcade bodies from the Collision layer
 │   │   │       ├── zoneHover.ts      Zone under the mouse, sent to the HUD
 │   │   │       ├── seats.ts          Nearest free seat and the seat hints
-│   │   │       ├── zoneToast.ts      'Entered Meeting room (group call later)'
+│   │   │       ├── zoneToast.ts      'Entered Meeting room'
 │   │   │       ├── avatar/           Placeholder avatars drawn by code (one module, to swap for real art)
 │   │   │       ├── player/           Own avatar: input, local physics, moves sent to the server
 │   │   │       ├── remote/           Other avatars, smoothed with a 200 ms buffer (two patches)
@@ -186,7 +188,10 @@ That fails on syntax Node cannot strip and on imports Node cannot resolve, which
 │       │   └── cli/validate-map.ts  The validate:map command
 │       └── test/
 ├── e2e/                        Playwright tests: two browsers in one office, an outsider, and the chat, status and moderation
-├── .github/workflows/ci.yml    Continuous integration: check, then e2e
+├── docs/deploy.md              How to put the product online, step by step
+├── docs/media.md               Audio and video: how the server keeps them private
+├── Dockerfile, fly.toml        The production image and its Fly.io settings
+├── .github/workflows/          ci.yml: check, then e2e and the image test. deploy.yml: the deploy, started by hand
 ├── CREDITS.md                  Art credits and license notes
 ├── eslint.config.js
 ├── playwright.config.ts        Starts the e2e server and client
@@ -216,22 +221,41 @@ In development every other variable is optional. In production (`NODE_ENV=produc
 | ------------------------------------------ | -------------------------------------------------------- | -------------------------------------------------------------------------- |
 | `NODE_ENV`                                 | Required: `development` (`npm run dev` sets it; tests: `test`) | Required: `production`                                               |
 | `PORT`                                     | `2567`                                                   | The port the host gives.                                                   |
+| `HOST`                                     | Unset: every address                                     | `0.0.0.0` in the Docker image.                                             |
+| `CLIENT_DIR`                               | Unset: Vite serves the client                            | `apps/client/dist` in the Docker image: this server serves the built client. |
+| `CLIENT_IP_HEADER`                         | Unset: `X-Forwarded-For` with one address                | The header in which the host's proxy puts the visitor's address (`fly-client-ip`). The rate limits trust it, so set it only when the proxy always overwrites it. |
+| `ALERT_EMAIL`                              | Optional                                                 | Optional: gets a mail when the server logs an error (at most one every 15 minutes after the first). |
+| `CONTACT_EMAIL`                            | Optional                                                 | The address on the privacy page (`/privacy`).                              |
 | `CLIENT_ORIGIN`                            | `http://localhost:8000`                                  | Required: the public origin of the client. Only it may call the API with cookies, and invite links point to it. |
-| `BETTER_AUTH_URL`                          | `CLIENT_ORIGIN`                                          | Required: the public origin of `/api/auth`. Also the issuer of the realtime token. |
+| `BETTER_AUTH_URL`                          | `CLIENT_ORIGIN`                                          | Optional: only when `/api/auth` has another origin than the client. Also the issuer of the realtime token. |
 | `BETTER_AUTH_SECRET`                       | A fixed development value                                | Required: at least 32 characters, not the development value.               |
-| `DATABASE_URL`                             | Unset: PGlite                                            | Required: a Postgres connection string.                                    |
+| `DATABASE_URL`                             | Unset: PGlite                                            | Required: a direct Postgres connection string (the server refuses Neon's `-pooler` address). |
 | `DATA_DIR`                                 | `.data` (from the repository root)                       | Not used.                                                                  |
 | `PGLITE_DIR`                               | `DATA_DIR/pglite` (tests: `memory://`)                   | Not used.                                                                  |
 | `RESEND_API_KEY`                           | Unset: mail goes to the console and `DATA_DIR/dev-mail.log` | Required: mail goes out through Resend.                                 |
 | `EMAIL_FROM`                               | `Virtual Office <office@localhost>`                      | Required: a sender on a domain verified in Resend.                         |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Unset: no Google button                                  | Optional. Google sign-in is on only when both are set.                     |
 | `MAP_PATH`                                 | `../client/public/assets/map/map.json` (from `apps/server`) | The same file, unless you ship the map elsewhere.                       |
+| `LIVEKIT_URL`                              | `ws://localhost:7880` (a local LiveKit server in dev mode) | The `wss://` URL of LiveKit Cloud or your LiveKit server. Browsers connect to it. Without any `LIVEKIT_*` variable the server runs without audio and video. |
+| `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`    | `devkey`, `secret` (the key pair of LiveKit's `--dev` mode) | Required with `LIVEKIT_URL`: the API key pair; the secret has at least 32 characters. |
+| `LIVEKIT_WEBHOOK_KEY`, `LIVEKIT_WEBHOOK_SECRET` | The API key pair                                    | Optional: the key pair LiveKit signs its webhooks with (`POST /api/livekit/webhook`). Set the secret when the key differs from the API key. |
+| `LIVEKIT_CLOUD`                            | `false`                                                  | `true` on LiveKit Cloud: only then a removal also makes the person's old tokens invalid. |
+
+Audio and video need a LiveKit server. Without one the office works, but without a call. **[docs/media.md](docs/media.md) explains who can hear whom.** For a local server in dev mode:
+`docker run --rm --network host livekit/livekit-server:v1.13.11 --dev --bind 0.0.0.0` (or `livekit-server --dev`).
 
 Put local values in `apps/server/.env` (see `apps/server/.env.example`). The file is not committed.
 `npm run dev` reads it at start (restart it after a change); `npm start` does not.
 
 The client reads two more variables. `VITE_SERVER_URL` (unset in development) is the server's own origin when it does not share the client's origin (P1b).
 `OFFICE_SERVER_URL` changes where the Vite dev proxy sends `/api` and `/colyseus` (default `http://127.0.0.1:2567`); the e2e run uses it.
+
+### Production
+
+One Docker image (`Dockerfile`) holds the server and the built client. With `CLIENT_DIR` the server serves the page, the API and the WebSocket (`/colyseus`) on
+one origin, with a strict content security policy (`src/web/securityHeaders.ts`). `fly.toml` runs it on exactly one Fly.io machine, and the **Deploy** workflow
+puts `main` online by hand. **[docs/deploy.md](docs/deploy.md) explains each step.**
+`scripts/check-production.sh <address> <CLIENT_ORIGIN>` checks a running production server; CI runs it against the image.
 
 ### Accounts and companies
 
@@ -246,7 +270,7 @@ The client reads two more variables. `VITE_SERVER_URL` (unset in development) is
   `DELETE /api/offices/:id/invite-links/:linkId` revokes one (the **Links** panel in the header).
 - Removing a member (Better Auth `remove-member`) records the removal: no invite link lets that person back in (403 `removed`), only an
   email invitation that they accept. The links that a removed member, or a member who left, had created are revoked.
-- Guests cannot read the member list, the pending invitations or the full company (403 from `list-members`, `list-invitations` and
+- Only owners and admins can read the pending invitations. Guests also cannot read the member list or the full company (403 from `list-members` and
   `get-full-organization`); the room shows them only names.
 - Names (yours, a company's, an office's) are 1 to 80 characters on one line. Invitation mails leave links and line breaks out of the names
   in them, and go out at most 3 times per company and address and 20 times per inviter in 24 hours (resends included), and 10 times a minute per IP.
@@ -255,9 +279,11 @@ The client reads two more variables. `VITE_SERVER_URL` (unset in development) is
 - `POST` and the other non-GET calls to our `/api` routes must come from `CLIENT_ORIGIN` (`Origin` header), on top of the SameSite=Lax session cookie.
 - Request bodies: the server refuses a body over 64 KiB (413) and a body without `Content-Length` (411) before Better Auth or the Colyseus
   matchmaker reads it; `/api` routes take at most 32 kB of JSON. Bad JSON, a too large body or an unknown encoding is a 4xx, never a 500.
+- Sign-in codes: with `CLIENT_IP_HEADER` set, one address can ask for 40 codes an hour, and 8 for the same recipient. The other code routes (passwords, email change) are off.
+- In production the log and the alert mails never show the values of a failed database query (`src/ops/safeLog.ts`).
 - Better Auth's rate limits are on everywhere. Development allows 30 codes and sign-ins per window instead of 3, because all local users share one address.
 - Office access is cached for 60 s and cleared at once when a member is removed, leaves or changes role, or the company is deleted.
-  The room also checks every 60 s and closes the connection of someone who lost access (close code 4101).
+  The open rooms of the company then check at once, and also every 60 s, and close the connection of someone who lost access (close code 4101).
 
 ### Database
 
@@ -274,7 +300,7 @@ npm run generate --workspace @vo/db -- --name <name>
 
 (`npm run db:generate` works too, but the file then gets a random name.)
 `src/schema/auth.ts` comes from the Better Auth CLI. After you change the auth plugins, regenerate it with
-`npx auth@1.7.7 generate --config <file> --output packages/db/src/schema/auth.ts`, where `<file>` exports `auth = createAuth(...)` (a dummy db and mailer will do), then write a migration.
+`npx auth@1.7.31 generate --config <file> --output packages/db/src/schema/auth.ts`, where `<file>` exports `auth = createAuth(...)` (a dummy db and mailer will do), then write a migration.
 
 ### Office room
 
@@ -297,7 +323,7 @@ One Colyseus room per office (`joinOrCreate('office', { officeId })`). The rules
 ### Chat
 
 One chat per office, for everyone in it: the bar under the map. It never hides; closed, it is one line with the newest message and the unread badge.
-There are no Nearby or Room tabs yet (they need the media audiences of P3).
+There are no Nearby or Room tabs yet.
 
 - Send: the client sends `chat:send` with a `clientMsgId` (a UUID it makes) and the text. The room checks it and stores it, and only then sends `chat:new`
   to everyone else; the sender gets the stored message as the answer. A retry with the same `clientMsgId` (after a timeout or a reconnect) answers the
@@ -342,10 +368,10 @@ Everyone outside the office's company gets 404, as for the other office routes.
   Busy also shows by itself while you are in the meeting room or the private office (zones with `mediaMode` `room`), unless you chose DND.
   The status you choose lasts for the session: a reconnect keeps it, a new visit starts at Available.
 - Status text: up to 80 characters on one line, saved per company, shown in **People** and on the profile card.
-- Do not disturb: no waves reach you, and no mention notifications. In P3 it also keeps your audio and video out of the open areas.
+- Do not disturb: no waves reach you, and no mention notifications. It also keeps your audio and video out of the open areas.
 - Wave (profile card): the other person sees "Ann waved at you". At most 3 waves per 30 s, and 1 per person per 10 s; never to someone on DND.
 - Block (profile card): you no longer see the person's messages (they fold into "1 message from a blocked person"), and no waves or mentions go between
-  the two of you, in either direction. In P3 a block also removes them from your audio and video. They are not told.
+  the two of you, in either direction. A block also removes them from your audio and video. They are not told.
   The chat waits for your block list: until it has loaded (a failed load is tried again, with a note in the bar), it shows no messages and sends no
   notifications, and Block waits too.
 - **People**: the company's members, online first with their status, then offline. Guests see only the people in the office now.
@@ -376,6 +402,8 @@ takes the focus from a button, so Enter then opens the chat.
 
 `npm run e2e` runs the tests in `e2e/` in Chromium. Playwright starts its own office server (port 2600, `NODE_ENV=development`) and Vite client (port 8100),
 so it does not touch `npm run dev` or your `.data`. The server gets a fresh PGlite database in a temporary folder, which is removed at the end; the test reads the sign-in codes from its `dev-mail.log`.
+`VO_E2E_PORT_OFFSET=10` moves the ports, so two checkouts can run at the same time. `VO_E2E_BUILT=1` (after `npm run build`) also tests the built client on one origin (`e2e/built.spec.ts`).
+`e2e/company.spec.ts` invites a member by email and removes them.
 
 - Ann signs up with an email code, creates a company and an office, and copies a member invite link (3 days, 10 people).
   She picks Guest: the arrow keys walk her and leave the role alone, and while the select has the focus they do not walk her. She copies a guest link and revokes it in **Links**.
@@ -557,8 +585,9 @@ Doors and walls are in no zone, so the label disappears there.
 
 ## Status
 
-Phase P0 (new toolchain, the map as data), phase P1a (walkable multiplayer office and accounts, on one machine) and phase P2
-(the global chat, presence status and the privacy states) are done. P1b, the deployment, is still to do; after it comes P3 (proximity audio and video, the meeting room).
+Phase P0 (new toolchain, the map as data), phase P1a (walkable multiplayer office and accounts), phase P2 (the global chat, presence status
+and the privacy states) and phase P3 (proximity audio and video, the meeting-room call) are done. P1b, the deployment, is prepared: the owner starts the first
+deploy (docs/deploy.md). Next: P4 (screen share), P5 (whiteboard), P6 (customization).
 
 Done in P0:
 
@@ -604,7 +633,7 @@ Still open:
 - There is no page yet to list, remove or re-invite members, or to send email invitations: owners and admins use the Better Auth endpoints
   (`/api/auth/organization/remove-member`, `invite-member`) for now.
 - The limits on invitation mails are counted in the memory of the one server process; a restart resets them. So are the chat and wave rate limits.
-- Chat: no retention setting per company yet; no Nearby or Room tabs (P3). After a reload, a muted person's bar learns of the mute only when it sends.
+- Chat: no retention setting per company yet; no Nearby or Room tabs. After a reload, a muted person's bar learns of the mute only when it sends.
   Screen readers hear your own message twice (as it is sent, and as it is stored).
 - On a 390 px wide screen an owner's header (invite controls, status, People, Sign out) is wider than the screen and scrolls sideways; it needs an overflow menu.
 

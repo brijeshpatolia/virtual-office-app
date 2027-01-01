@@ -25,7 +25,12 @@ export const MAX_OWNED_COMPANIES = 3
 // shared by all companies (Resend), and sign-in codes must still go out.
 export const INVITATION_MAILS_PER_INVITER = 20
 export const INVITATION_MAILS_PER_RECIPIENT = 3
-const DAY_MS = 24 * 3600_000
+// Sign-in code mails per visitor address in one hour, in all and to one recipient. Better Auth's own limit (3 per
+// minute) would let one address use up the mail quota of the day. A whole office can share one address.
+export const CODE_MAILS_PER_IP = 40
+export const CODE_MAILS_PER_IP_AND_RECIPIENT = 8
+const HOUR_MS = 3600_000
+const DAY_MS = 24 * HOUR_MS
 
 // Better Auth endpoints after which a cached office access may be wrong.
 const MEMBERSHIP_CHANGES = new Set([
@@ -62,6 +67,7 @@ type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0]
 // (GET /api/rt-token in http/routes.ts).
 export function createAuth({ env, db, mailer }: AuthDeps) {
   const invitationMails = new SlidingQuota(DAY_MS)
+  const codeMails = new SlidingQuota(HOUR_MS)
 
   // A trimmed name of at most NAME_MAX_LENGTH characters on one line, or 400. Sign-in may leave it empty.
   const checkName = (ctx: HookContext): void => {
@@ -108,6 +114,21 @@ export function createAuth({ env, db, mailer }: AuthDeps) {
     }
   }
 
+  // Counted per visitor and not per recipient alone: else anyone could lock a person out by asking for their codes.
+  // Without a trusted address (development) only Better Auth's limits count.
+  const countCodeMail = (ctx: HookContext): void => {
+    const ip = env.CLIENT_IP_HEADER === undefined ? null : ctx.headers?.get(env.CLIENT_IP_HEADER)
+    const body = isRecord(ctx.body) ? ctx.body : {}
+    if (!ip || typeof body.email !== 'string') return
+    const rules = [
+      { key: `ip:${ip}`, max: CODE_MAILS_PER_IP },
+      { key: `ip:${ip}:${body.email.trim().toLowerCase()}`, max: CODE_MAILS_PER_IP_AND_RECIPIENT },
+    ]
+    if (!codeMails.take(rules)) {
+      throw new APIError('TOO_MANY_REQUESTS', { code: 'CODE_MAIL_LIMIT', message: 'Too many sign-in codes. Try again in an hour.' })
+    }
+  }
+
   // A removed member cannot come back with an invite link (http/routes.ts), and the links they made stop working.
   const afterMemberLeft = async (ctx: HookContext): Promise<void> => {
     const returned: unknown = ctx.context.returned
@@ -136,19 +157,34 @@ export function createAuth({ env, db, mailer }: AuthDeps) {
     socialProviders: env.google ? { google: { clientId: env.google.clientId, clientSecret: env.google.clientSecret } } : {},
     // Better Auth turns these off when NODE_ENV is test; keep them on so tests see production behaviour.
     rateLimit: { enabled: true, customRules: env.NODE_ENV === 'development' ? { ...RATE_LIMITS, ...DEV_RATE_LIMITS } : RATE_LIMITS },
-    advanced: { useSecureCookies: env.isProduction, disableOriginCheck: false },
+    advanced: {
+      useSecureCookies: env.isProduction,
+      disableOriginCheck: false,
+      ...(env.CLIENT_IP_HEADER === undefined ? {} : { ipAddress: { ipAddressHeaders: [env.CLIENT_IP_HEADER] } }),
+    },
     // The realtime JWT comes from GET /api/rt-token (one office, its own audience); Better Auth's session JWT is off.
     // Companies are created with their office through POST /api/companies (auth.api.createOrganization).
-    disabledPaths: ['/token', '/organization/create'],
+    // There are no passwords, and an email address cannot change: the emailOTP routes for that would only send mails.
+    disabledPaths: [
+      '/token',
+      '/organization/create',
+      '/email-otp/request-password-reset',
+      '/forget-password/email-otp',
+      '/email-otp/reset-password',
+      '/email-otp/request-email-change',
+      '/email-otp/change-email',
+    ],
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         checkName(ctx)
         if (DIRECTORY_PATHS.has(ctx.path)) await refuseGuests(ctx)
         if (ctx.path === '/organization/invite-member') await countInvitationMail(ctx)
+        if (ctx.path === '/email-otp/send-verification-otp') countCodeMail(ctx)
       }),
       after: createAuthMiddleware(async (ctx) => {
-        if (MEMBERSHIP_CHANGES.has(ctx.path)) invalidateOfficeAccess(db)
         if (ctx.path === '/organization/remove-member' || ctx.path === '/organization/leave') await afterMemberLeft(ctx)
+        // A refused request changed nothing.
+        if (MEMBERSHIP_CHANGES.has(ctx.path) && !isAPIError(ctx.context.returned)) invalidateOfficeAccess(db, companyInBody(ctx))
       }),
     },
     plugins: [
@@ -209,6 +245,11 @@ function requireOneRole(role: string): void {
   if (!isOrgRole(role)) {
     throw new APIError('BAD_REQUEST', { code: 'INVALID_ROLE', message: `The role must be exactly one of: ${ORG_ROLES.join(', ')}.` })
   }
+}
+
+// The company of an organization request, when the body names it (else Better Auth took the session's active one).
+function companyInBody(ctx: HookContext): string | null {
+  return isRecord(ctx.body) && typeof ctx.body.organizationId === 'string' ? ctx.body.organizationId : null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

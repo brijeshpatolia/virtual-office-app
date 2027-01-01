@@ -7,7 +7,8 @@ const MAX = 3
 
 const stackStyle: CSSProperties = {
   position: 'absolute',
-  top: 12,
+  // Over the video tiles.
+  zIndex: 8,
   left: '50%',
   transform: 'translateX(-50%)',
   display: 'flex',
@@ -18,9 +19,9 @@ const stackStyle: CSSProperties = {
   fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif',
 }
 
-// Short messages from the game ('Entered Meeting room (group call later)') and the office ('Ann waved at you'),
-// each shown for a moment.
-export function Toasts() {
+// Short messages from the game ('Entered Meeting room') and the office ('Ann waved at you'),
+// each shown for a moment. top: px, under the video strip while there is one.
+export function Toasts({ top = 12 }: { top?: number }) {
   const [toasts, setToasts] = useState<Array<{ id: number; text: string; kind: ToastKind }>>([])
 
   useEffect(() => {
@@ -43,7 +44,7 @@ export function Toasts() {
   }, [])
 
   return (
-    <div style={stackStyle} aria-live="polite">
+    <div style={{ ...stackStyle, top }} aria-live="polite">
       {toasts.map((toast) => (
         <div key={toast.id} data-testid={toast.kind === 'wave' ? 'wave-toast' : 'toast'} style={pillStyle}>
           {toast.text}

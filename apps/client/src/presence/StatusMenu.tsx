@@ -12,7 +12,7 @@ import { StatusDot } from './StatusDot.tsx'
 const HINT: Record<ChosenStatus, string> = {
   available: 'Busy shows by itself while you are in a meeting room.',
   busy: 'People see that you are busy.',
-  dnd: 'No mention notifications and no waves. Later: no audio or video in open areas.',
+  dnd: 'No mention notifications, no waves, and no audio or video in open areas.',
 }
 
 const PERMISSION_TEXT: Record<string, string> = {

@@ -1,5 +1,18 @@
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createDb, forOrg, forUser, findInviteLinkByTokenHash, member, newId, organization, user, type DbHandle } from '../src/index.ts'
+import {
+  closeOpenPresence,
+  createDb,
+  forOrg,
+  forUser,
+  findInviteLinkByTokenHash,
+  member,
+  newId,
+  organization,
+  presenceSessions,
+  user,
+  type DbHandle,
+} from '../src/index.ts'
 
 let handle: DbHandle
 
@@ -117,6 +130,22 @@ describe('forOrg', () => {
     expect(await org.wasRemoved(mia)).toBe(true)
     await org.clearRemoval(mia)
     expect(await org.wasRemoved(mia)).toBe(false)
+  })
+})
+
+describe('maintenance', () => {
+  it('closes the open presence sessions of every company, once', async () => {
+    const user = await seedUser('presence@example.com')
+    const orgs = [forOrg(handle.db, await seedOrg('open-a')), forOrg(handle.db, await seedOrg('open-b'))]
+    for (const org of orgs) {
+      const office = await org.createOffice({ name: 'HQ', templateId: 't', templateVersion: 1 })
+      await org.startPresence(office.id, user)
+    }
+    const now = new Date()
+    expect(await closeOpenPresence(handle.db, now)).toBeGreaterThanOrEqual(2)
+    expect(await closeOpenPresence(handle.db)).toBe(0)
+    const rows = await handle.db.select().from(presenceSessions).where(eq(presenceSessions.userId, user))
+    expect(rows.map((r) => r.leftAt)).toEqual([now, now])
   })
 })
 

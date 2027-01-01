@@ -144,7 +144,9 @@ describe('guests and the company directory', () => {
       const asGuest = await gus.call(`/api/auth/organization/${path}?${byId}`)
       expect(asGuest.status, path).toBe(403)
       expect(JSON.stringify(asGuest.body)).not.toContain('@')
-      expect((await mem.call(`/api/auth/organization/${path}?${byId}`)).status, path).toBe(200)
+      // The open invitations are for the people who can invite; the member list is for every member.
+      expect((await mem.call(`/api/auth/organization/${path}?${byId}`)).status, path).toBe(path === 'list-invitations' ? 403 : 200)
+      expect((await owner.call(`/api/auth/organization/${path}?${byId}`)).status, path).toBe(200)
     }
     expect((await gus.call(`/api/auth/organization/list-members?organizationSlug=${slug}`)).status).toBe(403)
     expect((await gus.call(`/api/auth/organization/get-full-organization?organizationSlug=${slug}`)).status).toBe(403)
@@ -165,8 +167,11 @@ describe('roles', () => {
     let n = 0
     for (const role of ['member, owner', 'owner ', ' owner', ['member', ' owner'], 'admin,member']) {
       const result = await adam.post('/api/auth/organization/invite-member', { email: `p${++n}@else.example`, role, organizationId: company.orgId })
-      expect(result, JSON.stringify(role)).toMatchObject({ status: 400 })
+      // 403 when it names the owner role in any spelling (an admin may not give it), else 400: not one exact role.
+      expect(result.status, JSON.stringify(role)).toBe(JSON.stringify(role).includes('owner') ? 403 : 400)
     }
+    const open = await owner.call<Array<{ email: string }>>(`/api/auth/organization/list-invitations?organizationId=${company.orgId}`)
+    expect(open.body.filter((i) => /^p\d+@/.test(i.email))).toEqual([])
     // update-member-role trims each role itself ('owner ' becomes 'owner'); lists stay refused.
     for (const role of ['member, owner', 'admin,member', ['admin', 'member']]) {
       const result = await owner.post('/api/auth/organization/update-member-role', { memberId, role, organizationId: company.orgId })

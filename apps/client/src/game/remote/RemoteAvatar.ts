@@ -25,14 +25,18 @@ export class RemoteAvatar {
   }
 
   // What is drawn now (tests and window.__voOffice read it).
-  get rendered(): { x: number; y: number; dir: string; pose: AvatarPose } {
-    return { x: this.view.sprite.x, y: this.view.sprite.y, dir: this.view.facing, pose: this.view.pose }
+  get rendered(): { x: number; y: number; dir: string; pose: AvatarPose; speaking: boolean } {
+    return { x: this.view.sprite.x, y: this.view.sprite.y, dir: this.view.facing, pose: this.view.pose, speaking: this.view.speaking }
   }
 
   onServerChange(now: number): void {
     const { x, y, dir, moving, seatId } = this.state
     this.buffer.push({ t: now, x, y, dir, moving, seated: seatId !== '' })
     this.view.setLook(this.state)
+  }
+
+  setSpeaking(speaking: boolean): void {
+    this.view.setSpeaking(speaking)
   }
 
   update(now: number): void {

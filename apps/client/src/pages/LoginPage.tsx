@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { CLIENT_ROUTES } from '@vo/shared'
 import { authClient, authErrorText, unwrap } from '../api/authClient.ts'
-import { fetchSignInConfig } from '../api/endpoints.ts'
+import { fetchServerConfig } from '../api/endpoints.ts'
 import { errorMessage } from '../api/http.ts'
-import { navigate } from '../router/navigation.tsx'
+import { Link, navigate } from '../router/navigation.tsx'
 import {
   buttonStyle,
   disabled,
@@ -30,7 +31,7 @@ export function LoginPage({ next }: { next: string }) {
 
   useEffect(() => {
     let live = true
-    fetchSignInConfig().then((config) => {
+    fetchServerConfig().then((config) => {
       if (live) setGoogle(config.google)
     })
     return () => {
@@ -148,6 +149,9 @@ export function LoginPage({ next }: { next: string }) {
           </div>
         </form>
       )}
+      <Link to={CLIENT_ROUTES.privacy} style={{ fontSize: 13 }}>
+        Privacy
+      </Link>
     </Page>
   )
 }

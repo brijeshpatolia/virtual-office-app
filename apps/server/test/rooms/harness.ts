@@ -5,6 +5,9 @@ import {
   FEET_OFFSET_Y,
   MSG,
   ROOM_NAME,
+  type MediaAudience,
+  type MediaJoinResponse,
+  type MediaRoom,
   type MoveReject,
   type OfficeMap,
   type OfficeStateView,
@@ -16,9 +19,10 @@ import { SignJWT, generateKeyPair, jwtVerify, type CryptoKey } from 'jose'
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { expect } from 'vitest'
-import type { OfficeAccess } from '../../src/auth/membership.ts'
+import type { AccessListener, OfficeAccess } from '../../src/auth/membership.ts'
 import type { AccessClaims } from '../../src/auth/verifyAccessToken.ts'
 import type { Services } from '../../src/chat/services.ts'
+import type { MediaService } from '../../src/media/service.ts'
 import type { OfficeState, Player } from '../../src/rooms/state.ts'
 import type { OfficeRoomSettings, RoomStore } from '../../src/rooms/store.ts'
 import { createRealtimeServer, listeningPort, loadOfficeMap } from '../../src/server.ts'
@@ -110,13 +114,19 @@ export interface RoomServer {
   readonly endpoint: string
   grant(user: TestUser, officeId: string, role?: OrgRole): void
   revoke(user: TestUser, officeId: string): void
+  // A membership change that the server announces (null: of any company).
+  accessChanged(orgId: string | null): void
   token(user: TestUser, officeId: string, options?: { expiresAt?: number; key?: CryptoKey; orgId?: string }): Promise<string>
   join(user: TestUser, officeId: string): Promise<TestPlayer>
   close(): Promise<void>
 }
 
 // services: the P2 services (chat, prefs, moderation) on a test database; without them those requests fail.
-export async function startRoomServer(officeMap: OfficeMap, options: { services?: Services } = {}): Promise<RoomServer> {
+// media: the P3 media service (with a FakeLiveKit); without it media:join answers 'unavailable'.
+export async function startRoomServer(
+  officeMap: OfficeMap,
+  options: { services?: Services; media?: MediaService } = {},
+): Promise<RoomServer> {
   const { publicKey, privateKey } = await generateKeyPair('EdDSA')
   const clock = new FakeClock()
   const store = new FakeStore()
@@ -130,11 +140,17 @@ export async function startRoomServer(officeMap: OfficeMap, options: { services?
   }
   const getOfficeAccess = async (userId: string, officeId: string) => access.get(key(userId, officeId)) ?? null
 
+  const accessListeners = new Set<AccessListener>()
+  const onAccessChange = (listener: AccessListener) => {
+    accessListeners.add(listener)
+    return () => accessListeners.delete(listener)
+  }
+
   const httpServer = createServer()
   const server: Server = createRealtimeServer({
     httpServer,
     clientOrigin: CLIENT_ORIGIN,
-    roomDeps: { officeMap, verifyAccessToken, getOfficeAccess, store, now: clock.now, services: options.services },
+    roomDeps: { officeMap, verifyAccessToken, getOfficeAccess, onAccessChange, store, now: clock.now, services: options.services, media: options.media },
   })
   await server.listen(0)
   const endpoint = `http://127.0.0.1:${listeningPort(httpServer)}`
@@ -148,6 +164,9 @@ export async function startRoomServer(officeMap: OfficeMap, options: { services?
     },
     revoke(user, officeId) {
       access.delete(key(user.userId, officeId))
+    },
+    accessChanged(orgId) {
+      for (const listener of [...accessListeners]) listener(orgId)
     },
     async token(user, officeId, options = {}) {
       const nowSeconds = Math.floor(Date.now() / 1000)
@@ -181,8 +200,11 @@ export const STEP_MS = 250
 export class TestPlayer {
   readonly room: OfficeRoomView
   readonly rejects: MoveReject[] = []
-  // Every other server message, in order.
+  // Every other server message, in order. (The SDK gives a message to '*' only when no handler for its own type is
+  // registered, so a test that adds one hides that type from this list.)
   readonly messages: { type: string | number; payload: unknown }[] = []
+  // Answers every media:audience with media:perm_applied, like a client that works. false: a frozen tab.
+  acking = true
   closeCode: number | null = null
   readonly #clock: FakeClock
   #seq = 0
@@ -191,7 +213,10 @@ export class TestPlayer {
     this.room = room
     this.#clock = clock
     room.onMessage(MSG.moveReject, (reject: MoveReject) => this.rejects.push(reject))
-    room.onMessage('*', (type, payload) => this.messages.push({ type, payload }))
+    room.onMessage('*', (type, payload) => {
+      this.messages.push({ type, payload })
+      if (type === MSG.mediaAudience && this.acking) this.ack((payload as MediaAudience).seq)
+    })
     room.onLeave((code) => {
       this.closeCode = code
     })
@@ -203,6 +228,27 @@ export class TestPlayer {
 
   received<T = unknown>(type: string): T[] {
     return this.messages.filter((m) => m.type === type).map((m) => m.payload as T)
+  }
+
+  joinMedia(): Promise<MediaJoinResponse> {
+    return this.room.request(MSG.mediaJoin, {})
+  }
+
+  ack(seq: number): void {
+    this.room.send(MSG.mediaPermApplied, { seq })
+  }
+
+  audiences(): MediaAudience[] {
+    return this.received(MSG.mediaAudience)
+  }
+
+  // The newest list this client got.
+  allow(): string[] | undefined {
+    return this.audiences().at(-1)?.allow
+  }
+
+  grants(): MediaRoom[] {
+    return this.received(MSG.mediaRoom)
   }
 
   serverState(): OfficeState {
@@ -256,6 +302,17 @@ export class TestPlayer {
   async leave(): Promise<void> {
     await this.room.leave(true)
   }
+}
+
+// Closes the server side of the player's WebSocket without a close frame, like a network drop.
+export function dropConnection(p: TestPlayer): void {
+  ;(serverClient(p).ref as unknown as { terminate(): void }).terminate()
+}
+
+export function serverClient(p: TestPlayer) {
+  const client = matchMaker.getLocalRoomById(p.room.roomId).clients.find((c) => c.sessionId === p.sessionId)
+  if (client === undefined) throw new Error('No server client')
+  return client
 }
 
 export function seatState(player: TestPlayer, seatId: string): string | undefined {

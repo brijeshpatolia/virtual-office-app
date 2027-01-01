@@ -16,6 +16,8 @@ export const Player = schema(
     status: t.string<PlayerStatus>().default('available'),
     chosenStatus: t.string<ChosenStatus>().default('available'),
     statusText: t.string().default(''),
+    mic: t.boolean().default(false),
+    cam: t.boolean().default(false),
   },
   'Player',
 )

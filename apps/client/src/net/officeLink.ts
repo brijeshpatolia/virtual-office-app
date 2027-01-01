@@ -4,6 +4,9 @@ import {
   type ChatMessage,
   type ChatMuted,
   type ChatSendRequest,
+  type MediaAudience,
+  type MediaGrant,
+  type MediaState,
   type MoveMessage,
   type MoveReject,
   type OfficeStateView,
@@ -59,7 +62,21 @@ export interface OfficeLink {
   kick(userId: string): Promise<void>
   // The user's role in the company changed (or changed while the connection was down).
   onRoleChanged(handler: (changed: RoleChanged) => void): Unsubscribe
+
+  // Camera and microphone (protocol/media.ts). The handlers run inside the message handler, also in a hidden tab.
+  // 'unavailable', 'rate_limited', 'invalid'.
+  joinMedia(): Promise<MediaGrant>
+  onMediaRoom(handler: (grant: MediaGrant) => void): Unsubscribe
+  onMediaAudience(handler: (audience: MediaAudience) => void): Unsubscribe
+  // false: not sent (the connection is down).
+  sendPermApplied(seq: number): boolean
+  sendMediaState(state: MediaState): boolean
+  // The connection as the SDK sees it, not a render later.
+  onLinkState(handler: (state: LinkState) => void): Unsubscribe
 }
+
+// down: dropped, the SDK tries to come back. closed: gone for good.
+export type LinkState = 'up' | 'down' | 'closed'
 
 // A request the server did not answer in time while the connection stayed open: it may have been handled (so a
 // retry must be idempotent, like chat:send with its clientMsgId).

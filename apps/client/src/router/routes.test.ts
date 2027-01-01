@@ -7,6 +7,7 @@ describe('matchRoute', () => {
     expect(matchRoute('/')).toEqual({ name: 'home' })
     expect(matchRoute('/login')).toEqual({ name: 'login', next: '/' })
     expect(matchRoute('/onboarding/')).toEqual({ name: 'onboarding' })
+    expect(matchRoute('/privacy')).toEqual({ name: 'privacy' })
     expect(matchRoute('/office/off_123')).toEqual({ name: 'office', officeId: 'off_123' })
     expect(matchRoute('/invite/abc-DEF_12')).toEqual({ name: 'invite', token: 'abc-DEF_12' })
     expect(matchRoute('/accept-invitation/inv1')).toEqual({ name: 'acceptInvitation', invitationId: 'inv1' })

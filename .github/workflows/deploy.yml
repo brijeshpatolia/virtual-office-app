@@ -1,0 +1,46 @@
+# Puts the current main branch online. Start it by hand: Actions > Deploy > Run workflow. Setup: docs/deploy.md.
+name: Deploy
+
+on:
+  workflow_dispatch:
+
+# One deploy at a time, and never stop one halfway.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  checks: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FLY_APP: ${{ vars.FLY_APP }}
+    steps:
+      - name: Check the settings
+        env:
+          TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          test -n "$FLY_APP" || { echo "::error::Set the repository variable FLY_APP (docs/deploy.md)"; exit 1; }
+          test -n "$TOKEN" || { echo "::error::Set the repository secret FLY_API_TOKEN (docs/deploy.md)"; exit 1; }
+      - name: Check that CI passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for name in check e2e e2e-media image; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=$name" --jq '.check_runs[0].conclusion // "missing"')
+            echo "$name: $result"
+            test "$result" = success || { echo "::error::CI job $name is $result on this commit"; exit 1; }
+          done
+      - uses: actions/checkout@v7
+      - uses: superfly/flyctl-actions/setup-flyctl@1.5
+      # --ha=false: exactly one machine. Fly builds the image on its own builder.
+      - run: flyctl deploy --remote-only --ha=false --app "$FLY_APP"
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      - name: Check that the server and its database answer
+        run: curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors "https://$FLY_APP.fly.dev/api/health"

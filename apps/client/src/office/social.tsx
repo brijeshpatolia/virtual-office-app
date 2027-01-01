@@ -16,6 +16,7 @@ export interface Social {
   ownPlayer: PresencePlayer | null
   // null for guests (they may not list them) and until loaded.
   members: readonly MemberSummary[] | null
+  reloadMembers(): void
   prefs: UserPrefs
   // The prefs (and with them the block list) are loaded once 'ready'; 'error' while a retry waits.
   prefsStatus: PrefsStatus
@@ -174,6 +175,7 @@ export function useOfficeSocial(api: OfficeApi, self: OfficeSelf, link: OfficeLi
     [api],
   )
 
+  const reloadMembers = useCallback(() => setMembersVersion((v) => v + 1), [])
   const openProfile = useCallback((userId: string) => setProfileUserId(userId), [])
   const closeProfile = useCallback(() => setProfileUserId(null), [])
 
@@ -185,6 +187,7 @@ export function useOfficeSocial(api: OfficeApi, self: OfficeSelf, link: OfficeLi
       players,
       ownPlayer,
       members,
+      reloadMembers,
       prefs,
       prefsStatus,
       blocked,
@@ -195,6 +198,6 @@ export function useOfficeSocial(api: OfficeApi, self: OfficeSelf, link: OfficeLi
       openProfile,
       closeProfile,
     }),
-    [self, api, link, players, ownPlayer, members, prefs, prefsStatus, blocked, nameOf, setBlocked, setNotifyMentions, profileUserId, openProfile, closeProfile],
+    [self, api, link, players, ownPlayer, members, reloadMembers, prefs, prefsStatus, blocked, nameOf, setBlocked, setNotifyMentions, profileUserId, openProfile, closeProfile],
   )
 }

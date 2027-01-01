@@ -25,7 +25,11 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
-          groups: [{ name: 'phaser', test: /[\\/]node_modules[\\/]phaser[\\/]/ }],
+          groups: [
+            { name: 'phaser', test: /[\\/]node_modules[\\/]phaser[\\/]/ },
+            // P3 media: livekit-client with its protocol packages, in a chunk of its own.
+            { name: 'livekit', test: /[\\/]node_modules[\\/](livekit-client|@livekit|@bufbuild)[\\/]/ },
+          ],
         },
       },
     },

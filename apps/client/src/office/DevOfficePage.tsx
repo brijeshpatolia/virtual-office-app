@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { ORG_ROLES, type InviteLinkSummary, type OrgRole } from '@vo/shared'
+import type { LoadLiveKit } from '../media/useMediaCall.ts'
 import type { JoinOffice } from '../net/officeLink.ts'
 import { useOfficeConnection } from './hooks.ts'
 import type { OfficeApi, OfficeSelf } from './officeApi.ts'
@@ -8,7 +9,8 @@ import { OfficeView } from './OfficeView.tsx'
 
 // DEV ONLY (/dev/office): the office against an in-browser mock server, for checking the rendering without
 // accounts or a running server. App.tsx loads this module only in dev builds. ?role=guest (or member, admin)
-// shows the office as that role; the default is owner.
+// shows the office as that role; the default is owner. ?media=off shows it without audio and video; the other values
+// are in net/mockMedia.ts.
 const mock = async () => {
   const { mockOffice } = await import('../net/mockOffice.ts')
   return mockOffice(MOCK_ROLE)
@@ -26,6 +28,9 @@ const mockApi: OfficeApi = {
   prefs: async () => (await mock()).api.prefs(),
   updatePrefs: async (patch) => (await mock()).api.updatePrefs(patch),
 }
+
+const loadMockLiveKit: LoadLiveKit = async () => (await import('../net/mockMedia.ts')).mockLiveKit
+const hasMedia = new URLSearchParams(window.location.search).get('media') !== 'off'
 
 const mockToken = async (): Promise<string> => 'mock-token'
 
@@ -63,6 +68,7 @@ export default function DevOfficePage() {
       onSignOut={() => window.location.assign('/')}
       connection={connection}
       onReconnect={reconnect}
+      loadLiveKit={hasMedia ? loadMockLiveKit : null}
     />
   )
 }

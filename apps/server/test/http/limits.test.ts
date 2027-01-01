@@ -1,6 +1,6 @@
 import { decodeJwt } from 'jose'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { INVITATION_MAILS_PER_RECIPIENT, MAX_OWNED_COMPANIES } from '../../src/auth/auth.ts'
+import { CODE_MAILS_PER_IP, CODE_MAILS_PER_IP_AND_RECIPIENT, INVITATION_MAILS_PER_RECIPIENT, MAX_OWNED_COMPANIES } from '../../src/auth/auth.ts'
 import { displayName } from '../../src/http/routes.ts'
 import { plainMailText } from '../../src/mail/plainText.ts'
 import { createCompany, newUser, startTestApi, type TestApi, type TestClient } from './helpers.ts'
@@ -112,5 +112,38 @@ describe('invitation mails', () => {
     expect(plainMailText('http://only.example', 'Someone')).toBe('Someone')
     expect(plainMailText('a'.repeat(100), 'Someone')).toBe(`${'a'.repeat(59)}…`)
     expect(plainMailText('Booking.com', 'Someone')).toBe('Booking.com')
+  })
+})
+
+describe('sign-in code mails', () => {
+  // Better Auth's own limit (3 per minute) does not count direct calls, so these reach the hourly quota at once.
+  it('limits what one address can ask for, without locking out the recipient', async () => {
+    const proxied = await startTestApi({ CLIENT_IP_HEADER: 'x-test-ip' })
+    try {
+      const ask = (ip: string, email: string) =>
+        proxied.auth.api
+          .sendVerificationOTP({ body: { email, type: 'sign-in' }, headers: new Headers({ 'x-test-ip': ip }) })
+          .then(() => 'sent', (error: { body?: { code?: string } }) => error.body?.code)
+      for (let i = 0; i < CODE_MAILS_PER_IP_AND_RECIPIENT; i += 1) expect(await ask('198.51.100.1', 'ann@codes.example')).toBe('sent')
+      expect(await ask('198.51.100.1', 'Ann@codes.example')).toBe('CODE_MAIL_LIMIT')
+      // Ann herself, somewhere else, still gets her code.
+      expect(await ask('203.0.113.7', 'ann@codes.example')).toBe('sent')
+
+      for (let i = CODE_MAILS_PER_IP_AND_RECIPIENT; i < CODE_MAILS_PER_IP; i += 1) expect(await ask('198.51.100.1', `p${i}@codes.example`)).toBe('sent')
+      expect(await ask('198.51.100.1', 'one-more@codes.example')).toBe('CODE_MAIL_LIMIT')
+      expect(await proxied.mails()).toHaveLength(CODE_MAILS_PER_IP + 1)
+    } finally {
+      await proxied.close()
+    }
+  })
+
+  it('has no other route that mails a code', async () => {
+    const client = await someone('Mia')
+    const before = (await api.mails()).length
+    const email = client.user?.email
+    for (const path of ['email-otp/request-password-reset', 'forget-password/email-otp', 'email-otp/request-email-change']) {
+      expect((await client.post(`/api/auth/${path}`, { email, newEmail: 'new@limits.example' })).status, path).toBe(404)
+    }
+    expect((await api.mails()).length).toBe(before)
   })
 })

@@ -13,6 +13,7 @@ import * as schema from './schema/index.ts'
 export * from './schema/index.ts'
 export * from './repository.ts'
 export * from './chatRepository.ts'
+export * from './mediaRepository.ts'
 export { messageIdFloor, messageIdTime, newId, newMessageId } from './id.ts'
 // All tables as one object, for drizzle({ schema }) and Better Auth's drizzleAdapter.
 export { schema }
@@ -34,14 +35,18 @@ export interface DbHandle {
   close(): Promise<void>
 }
 
+const CONNECT_TIMEOUT_MS = 15_000
+
 export const MIGRATIONS_DIR = fileURLToPath(new URL('../drizzle', import.meta.url))
 
 // Opens Postgres (DATABASE_URL) or PGlite (PGLITE_DIR) and applies the migrations in MIGRATIONS_DIR.
 export async function createDb(env: DbEnv): Promise<DbHandle> {
   if (env.DATABASE_URL) {
-    const pool = new pg.Pool({ connectionString: env.DATABASE_URL })
-    // An idle client that loses its connection emits 'error'; without a listener that would end the process.
-    pool.on('error', (error) => console.error('Postgres pool error:', error.message))
+    // Without a connect timeout a database that does not answer would hang every request.
+    const pool = new pg.Pool({ connectionString: env.DATABASE_URL, connectionTimeoutMillis: CONNECT_TIMEOUT_MS, keepAlive: true })
+    // An idle client that loses its connection emits 'error'; without a listener that would end the process. It is only
+    // a warning: a hosted database does this when it goes to sleep, and the next query opens a new connection.
+    pool.on('error', (error) => console.warn('Postgres closed an idle connection:', error.message))
     try {
       await migrateExclusively(pool)
       return { db: drizzlePg(pool, { schema }), kind: 'pg', close: () => pool.end() }

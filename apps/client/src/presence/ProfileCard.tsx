@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { rejectReason } from '@vo/shared'
+import { companyErrorText } from '../api/companyAdmin.ts'
 import { shortTime } from '../chat/format.ts'
 import { EventBus } from '../game/EventBus.ts'
 import { useEscape } from '../hooks/useEscape.ts'
@@ -23,11 +24,11 @@ export function ProfileCard() {
 }
 
 function Card({ userId, onClose }: { userId: string; onClose: () => void }) {
-  const { members, players, self, link, blocked, setBlocked, prefsStatus } = useSocial()
+  const { members, reloadMembers, players, self, api, link, blocked, setBlocked, prefsStatus } = useSocial()
   const person = mergePeople(members, players, self.userId).find((p) => p.userId === userId)
   const card = useRef<HTMLElement>(null)
   const opener = useRef<Element | null>(null)
-  const [confirmKick, setConfirmKick] = useState(false)
+  const [confirm, setConfirm] = useState<'kick' | 'remove' | null>(null)
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -66,8 +67,8 @@ function Card({ userId, onClose }: { userId: string; onClose: () => void }) {
         : targetDnd
           ? 'They do not want to be disturbed'
           : undefined
-  const moderate =
-    link !== null && person.role !== null && canModerate({ userId: self.userId, role: self.role }, { userId, role: person.role })
+  const outranked = person.role !== null && canModerate({ userId: self.userId, role: self.role }, { userId, role: person.role })
+  const moderate = link !== null && outranked
 
   const run = (action: () => Promise<string | undefined>): void => {
     setBusy(true)
@@ -98,9 +99,25 @@ function Card({ userId, onClose }: { userId: string; onClose: () => void }) {
   const kick = (): void =>
     run(async () => {
       await link?.kick(userId)
-      setConfirmKick(false)
+      setConfirm(null)
       return `${person.name} was removed from the office. They can enter again.`
     })
+
+  const removeFromCompany = (): void => {
+    setBusy(true)
+    setNotice(null)
+    api.company?.removeMember(userId).then(
+      () => {
+        EventBus.emit('toast', `${person.name} is no longer in the company`)
+        reloadMembers()
+        onClose()
+      },
+      (error: unknown) => {
+        setBusy(false)
+        setNotice({ text: companyErrorText(error), error: true })
+      },
+    )
+  }
 
   return (
     <section
@@ -183,22 +200,41 @@ function Card({ userId, onClose }: { userId: string; onClose: () => void }) {
           </label>
           {person.online && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-              {confirmKick ? (
+              {confirm === 'kick' ? (
                 <>
                   <span>Remove {person.name} from the office? They stay a member.</span>
                   <button type="button" style={dangerButtonStyle} onClick={kick} disabled={busy} data-testid="profile-kick-confirm">
                     Kick
                   </button>
-                  <button type="button" style={panelButtonStyle} onClick={() => setConfirmKick(false)}>
+                  <button type="button" style={panelButtonStyle} onClick={() => setConfirm(null)}>
                     Cancel
                   </button>
                 </>
               ) : (
-                <button type="button" style={dangerButtonStyle} onClick={() => setConfirmKick(true)} data-testid="profile-kick">
+                <button type="button" style={dangerButtonStyle} onClick={() => setConfirm('kick')} data-testid="profile-kick">
                   Kick from the office
                 </button>
               )}
             </div>
+          )}
+        </div>
+      )}
+      {outranked && api.company && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10, paddingTop: 10, borderTop: `1px solid ${COLORS.line}`, flexWrap: 'wrap' }}>
+          {confirm === 'remove' ? (
+            <>
+              <span>Remove {person.name} from the company? They lose access at once and need a new email invitation to come back.</span>
+              <button type="button" style={dangerButtonStyle} onClick={removeFromCompany} disabled={busy} data-testid="profile-remove-confirm">
+                Remove
+              </button>
+              <button type="button" style={panelButtonStyle} onClick={() => setConfirm(null)}>
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button type="button" style={dangerButtonStyle} onClick={() => setConfirm('remove')} data-testid="profile-remove">
+              Remove from the company
+            </button>
           )}
         </div>
       )}

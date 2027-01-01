@@ -23,7 +23,7 @@ function fakeRoom() {
     },
   } as unknown as OfficeLink
   const add = (sessionId: string, userId: string): Mutable => {
-    const player: Mutable = { userId, name: userId, color: '#000000', x: 0, y: 0, dir: 'down', moving: false, zoneId: '', seatId: '', status: 'available', chosenStatus: 'available', statusText: '' }
+    const player: Mutable = { userId, name: userId, color: '#000000', x: 0, y: 0, dir: 'down', moving: false, zoneId: '', seatId: '', status: 'available', chosenStatus: 'available', statusText: '', mic: false, cam: false }
     players.set(sessionId, player)
     for (const h of adds) h(player, sessionId)
     return player

@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import {
   boolean,
   check,
+  date,
   foreignKey,
   index,
   integer,
@@ -222,4 +223,20 @@ export const chatMutes = pgTable(
     createdAt: at('created_at').notNull().defaultNow(),
   },
   (t) => [primaryKey({ name: 'chat_mutes_pkey', columns: [t.orgId, t.userId] })],
+)
+
+// LiveKit participant minutes per company and UTC day, for the cost model and billing later. The participant_left
+// webhook adds ceil(seconds connected / 60) of one participant session to the day it ended. No user ids: a total only.
+export const mediaUsageDaily = pgTable(
+  'media_usage_daily',
+  {
+    orgId: orgId(),
+    // 'YYYY-MM-DD' (UTC).
+    day: date('day', { mode: 'string' }).notNull(),
+    participantMinutes: integer('participant_minutes').notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ name: 'media_usage_daily_pkey', columns: [t.orgId, t.day] }),
+    check('media_usage_daily_participant_minutes_check', sql`${t.participantMinutes} >= 0`),
+  ],
 )
